@@ -16,13 +16,19 @@ class FIRSTPERSONMODULE_API UServerSearchResultEntry : public UUserWidget, publi
 {
 	GENERATED_BODY()
 public:
-
+	//******************
+	//******RESULT******
+	//******************
 	UPROPERTY(BlueprintReadOnly, Category = "Server Search Results")
-		UServerBrowserSearchResult* SearchResult;
+		UServerBrowserSearchResult* SearchResult = nullptr;
 
+	//================
+	//======LIST======
+	//================
 	/*object is passed in - should be converted to UServerBrowserSearchResult and sets SearchResult*/
 	virtual void NativeOnListItemObjectSet(UObject* ListItemObject) override;
 	/*selection state*/
 	virtual void NativeOnItemSelectionChanged(bool bIsSelected) override;
+
 	
 };

@@ -6,10 +6,13 @@
 #include "Engine/World.h"
 #include "Online/ServerSettings.h"
 #include "Subsystems/ServerSubsystem.h"
+#include "Subsystems/MapSubsystem.h"
+#include "Maps/MapAsset.h"
 #include "UObject/StrongObjectPtr.h"
 
-//========================================================FUNCTIONS========================================================
-//=====================SESSION LIFECYCLE=====================
+//=====================
+//======LIFECYCLE======
+//=====================
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FServerLifecycleAutomationTest, "FirstPersonModule.Server.TransportAndRecovery", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FServerLifecycleAutomationTest::RunTest(const FString& Parameters)
@@ -31,6 +34,65 @@ bool FServerLifecycleAutomationTest::RunTest(const FString& Parameters)
 	OtherWorld = OtherInstance->GetWorld();
 	Server = Instance->GetSubsystem<UServerSubsystem>();
 	OtherServer = OtherInstance->GetSubsystem<UServerSubsystem>();
+
+	// Host drafts must preserve connection mode and visibility without mutating a live session.
+	FServerHostSettings Draft;
+	Draft.ConnectionType = EServerConnectionType::Online;
+	Draft.Visibility = EServerVisibility::FriendsOnly;
+	Draft.ServerName = TEXT("Friends test");
+	Server->SetRequestedHostSettings(Draft);
+	TestEqual(TEXT("Host draft keeps visibility"), Server->GetRequestedHostSettings().Visibility, EServerVisibility::FriendsOnly);
+	TestEqual(TEXT("Host draft keeps Online mode"), Server->GetRequestedHostSettings().ConnectionType, EServerConnectionType::Online);
+	TestEqual(TEXT("Host draft does not mutate active visibility"), Server->ActiveHostSettings.Visibility, EServerVisibility::Public);
+	Server->ApplyHostVisibility(Draft, SessionSettings);
+	TestTrue(TEXT("Friends lobby uses Steam friends advertising"), SessionSettings.bShouldAdvertise && SessionSettings.bAllowJoinViaPresenceFriendsOnly);
+	TestTrue(TEXT("Friends lobby permits invites"), SessionSettings.bAllowInvites);
+	TestFalse(TEXT("Friends lobby does not enable unrestricted presence joins"), SessionSettings.bAllowJoinViaPresence);
+	Draft.Visibility = EServerVisibility::Private;
+	Server->ApplyHostVisibility(Draft, SessionSettings);
+	TestFalse(TEXT("Private lobby is not advertised"), SessionSettings.bShouldAdvertise);
+	TestTrue(TEXT("Private lobby retains invitations"), SessionSettings.bAllowInvites);
+	TestFalse(TEXT("Private lobby clears friends presence flag"), SessionSettings.bAllowJoinViaPresenceFriendsOnly);
+	Draft.Visibility = EServerVisibility::Public;
+	Server->ApplyHostVisibility(Draft, SessionSettings);
+	TestTrue(TEXT("Public lobby allows discovery and presence joins"), SessionSettings.bShouldAdvertise && SessionSettings.bAllowJoinViaPresence);
+	Draft.bPubliclyListed = false;
+	Server->ApplyHostVisibility(Draft, SessionSettings);
+	TestFalse(TEXT("Legacy unlisted host stays private"), SessionSettings.bShouldAdvertise);
+	Draft.bPubliclyListed = true;
+	Draft.ConnectionType = EServerConnectionType::LAN;
+	Server->ApplyHostVisibility(Draft, SessionSettings);
+	TestTrue(TEXT("LAN remains advertised"), SessionSettings.bShouldAdvertise);
+	TestFalse(TEXT("LAN does not enable Steam invitations"), SessionSettings.bAllowInvites);
+	TestFalse(TEXT("Idle subsystem cannot open invite overlay"), Server->ShowSteamInviteUI());
+
+	// Destination-specific integration: capture the selected map before leaving,
+	// and use the captured map even if menu selection changes during cleanup.
+	UMapSubsystem* Maps = Instance->GetSubsystem<UMapSubsystem>();
+	UMapAsset* SelectedMap = NewObject<UMapAsset>(Instance.Get());
+	SelectedMap->Level = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Engine/Maps/Entry.Entry")));
+	Maps->SetNextMap(SelectedMap);
+	FServerHostSettings HostSettings;
+	HostSettings.ConnectionType = EServerConnectionType::Direct;
+	Server->SetServerState(EServerState::Hosting);
+	Server->StartServer(HostSettings);
+	TestTrue(TEXT("Rehosting queues behind leave"), Server->bHostQueued && Server->bReturningToMenu);
+	TestEqual(TEXT("Queued host captures selected map"), Server->QueuedHostSettings.Map.ToSoftObjectPath(), SelectedMap->Level.ToSoftObjectPath());
+	Maps->ClearNextMap();
+	TestFalse(TEXT("Clearing selection does not clear queued host map"), Server->QueuedHostSettings.Map.IsNull());
+	Server->bReturningToMenu = false;
+	Server->bHostQueued = false;
+	Server->SetServerState(EServerState::Idle);
+	GEngine->GetWorldContextFromWorldChecked(World).TravelURL.Empty();
+	Server->StartServer(HostSettings);
+	TestEqual(TEXT("Missing map is rejected without starting a session"), Server->ServerState, EServerState::Idle);
+	HostSettings.Map = SelectedMap->Level;
+	Server->StartServer(HostSettings);
+	TestEqual(TEXT("Explicit map hosts without a selected map"), Server->ServerState, EServerState::TravelPending);
+	TestTrue(TEXT("Explicit host map schedules listen travel"), GEngine->GetWorldContextFromWorldChecked(World).TravelURL.Contains(TEXT("/Engine/Maps/Entry?listen")));
+	Server->ReleaseTransport();
+	Server->SetServerState(EServerState::Idle);
+	GEngine->GetWorldContextFromWorldChecked(World).TravelURL.Empty();
 
 	// Selecting LAN/direct must override a Steam default only for our pending travel.
 	for (FNetDriverDefinition& Definition : GEngine->NetDriverDefinitions)
@@ -143,3 +205,4 @@ bool FServerLifecycleAutomationTest::RunTest(const FString& Parameters)
 	return true;
 }
 #endif
+

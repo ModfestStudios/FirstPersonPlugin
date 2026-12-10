@@ -2,9 +2,10 @@
 #include "Online/ServerBrowserSearchResult.h"
 #include "Subsystems/ServerSubsystem.h"
 
-//========================================================FUNCTIONS========================================================
 
-//=====================SERVER INFO=====================
+//=======================
+//======SERVER INFO======
+//=======================
 FString UServerBrowserSearchResult::GetServerName() const
 {
 	return ServerName;
@@ -50,7 +51,9 @@ EServerConnectionType UServerBrowserSearchResult::GetConnectionType() const
 	return ConnectionType;
 }
 
-//=====================CACHE UPDATES=====================
+//=========================
+//======CACHE UPDATES======
+//=========================
 void UServerBrowserSearchResult::InitOnlineResult(const FOnlineSessionSearchResult& Result)
 {
 	SearchResult = Result;
