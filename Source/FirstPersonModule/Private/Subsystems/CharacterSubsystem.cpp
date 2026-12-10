@@ -2,6 +2,7 @@
 
 
 #include "Subsystems/CharacterSubsystem.h"
+#include "Characters/CharacterList.h"
 #include "Characters/FirstPersonCharacter.h"
 #include "Characters/CharacterNameAsset.h"
 #include "Characters/CharacterSpawnProfile.h"
@@ -25,12 +26,52 @@ void UCharacterSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 }
 
+void UCharacterSubsystem::InitializeCharacterListFromAssets(UCharacterList* CharacterList)
+{
+	TArray<ACharacterInfo*> NewCharacterList;
+
+	if (!CharacterList)
+		return;
+
+	NewCharacterList.Reserve(CharacterList->Characters.Num());
+
+	for (UCharacterAsset* CharacterAsset : CharacterList->Characters)
+	{
+		if (CharacterAsset)
+		{
+			ACharacterInfo* NewCharacter = CreateCharacterInfoFromAsset(CharacterAsset);
+
+			if(NewCharacter)
+				NewCharacterList.Add(NewCharacter);
+		}		
+	}
+
+	SortCharacterList(NewCharacterList, CharacterList->SortType);
+	InitCharacters(NewCharacterList);
+}
+
 void UCharacterSubsystem::InitCharacters(TArray<class ACharacterInfo*> CharacterList)
 {
 	Characters.Empty();
 	Characters = CharacterList;
 
 	NotifyOfCharacterChange();
+}
+
+void UCharacterSubsystem::SortCharacterList(TArray<ACharacterInfo*>& CharacterList, ECharacterSortType SortType)
+{
+	if (SortType != ECharacterSortType::AlphabeticallyFirstName && SortType != ECharacterSortType::AlphabeticallyLastName)
+		return;
+
+	// TArray::Sort dereferences pointer elements before invoking the comparison callback.
+	const int32 NullCount = CharacterList.Remove(nullptr);
+
+	if (SortType == ECharacterSortType::AlphabeticallyFirstName)
+		CharacterList.Sort(ACharacterInfo::SortAlphabeticallyFirstName);
+	else
+		CharacterList.Sort(ACharacterInfo::SortAlphabeticallyLastName);
+
+	CharacterList.AddZeroed(NullCount);
 }
 
 void UCharacterSubsystem::AddCharacter(ACharacterInfo* CharacterInfo)
@@ -103,6 +144,16 @@ ACharacterInfo* UCharacterSubsystem::CreateCharacterInfoFromAsset(UCharacterAsse
 
 	return Character;
 }
+
+//**************************
+//****HOVERED CHARACTERS****
+//**************************
+
+ACharacterInfo* UCharacterSubsystem::GetHoveredCharacter()
+{
+	return HoveredCharacter;
+}
+
 
 AFirstPersonCharacter* UCharacterSubsystem::SpawnRandomCharacter(TSubclassOf<APawn> PawnClass, UCharacterSpawnProfile* Profile, const FTransform& SpawnTransform, AController* Controller, ACharacterInfo* ExistingCharacterInfo)
 {
@@ -182,13 +233,32 @@ void UCharacterSubsystem::SetHoveredCharacter(ACharacterInfo* Character)
 	if (Character != nullptr && HoveredCharacter != Character)
 	{
 		HoveredCharacter = Character;
+
+		if(OnCharacterHoveredChanged.IsBound())
+			OnCharacterHoveredChanged.Broadcast();
 	}
 }
 
-ACharacterInfo* UCharacterSubsystem::GetHoveredCharacter()
+void UCharacterSubsystem::UnhoverCharacter(ACharacterInfo* Character)
 {
-	return HoveredCharacter;
+	/*quick check to help avoid overhead - cancel if we don't have anyone hovered*/
+	if(!HoveredCharacter)
+		return;
+
+
+	/*if no character is passed in - we ignore validation and just clear*/
+	if(!Character)
+		HoveredCharacter = nullptr;
+
+	/*if a character is passed in - we do a validation before clearing*/
+	else if(Character == HoveredCharacter)
+		HoveredCharacter = nullptr;
+
+	/*broadcast to anyone listening*/
+	if(OnCharacterHoveredChanged.IsBound())
+		OnCharacterHoveredChanged.Broadcast();
 }
+
 
 void UCharacterSubsystem::SetSelectedCharacter(ACharacterInfo* Character)
 {
@@ -203,11 +273,21 @@ void UCharacterSubsystem::SetSelectedCharacter(ACharacterInfo* Character)
 
 void UCharacterSubsystem::UnselectCharacter(ACharacterInfo* Character)
 {
+	/*quick check to avoid overhead*/
+	if(SelectedCharacter == nullptr)
+		return;
+
+	/*if a nullptr is passed in - just assume it's meant to clear without validation*/
 	if (!Character)
 		SelectedCharacter = nullptr;
 
+	/*if we character was passed in - it means we want validation - so only unset if the selected character matches*/
 	else if (SelectedCharacter == Character)
 		SelectedCharacter = nullptr;
+
+	/*broadcast to anyone listening to the event*/
+	if(OnCharacterSelectionChanged.IsBound())
+		OnCharacterSelectionChanged.Broadcast();
 }
 
 ACharacterInfo* UCharacterSubsystem::GetSelectedCharacter()

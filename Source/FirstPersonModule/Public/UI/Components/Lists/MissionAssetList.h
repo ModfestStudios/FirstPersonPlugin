@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
-#include "Subsystems/MissionSubsystem.h"
+#include "Missions/Missions.h"
 #include "MissionAssetList.generated.h"
 
 /**

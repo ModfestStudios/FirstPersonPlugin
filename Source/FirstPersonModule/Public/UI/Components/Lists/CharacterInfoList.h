@@ -27,9 +27,7 @@ class FIRSTPERSONMODULE_API UCharacterInfoList : public UUserWidget
 	GENERATED_BODY()
 public:
 
-	//UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Characters")
-		//bool bSelectableCharactersOnly;
-		
+	
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Characters")
 		ECharacterInfoListType CharacterSelectionType = ECharacterInfoListType::AllCharacters;

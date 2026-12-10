@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Inventory/Inventory.h"
 #include "Engine/DataAsset.h"
+#include "Characters/CharacterInfo.h"
 #include "CharacterAsset.generated.h"
 
 
@@ -17,10 +18,19 @@ class FIRSTPERSONMODULE_API UCharacterAsset : public UPrimaryDataAsset
 	GENERATED_BODY()
 public:
 
+
 	UPROPERTY(EditAnywhere, Category = "Core")
 		FString FirstName;
 	UPROPERTY(EditAnywhere, Category = "Core")
 		FString LastName;
+	UPROPERTY(EditAnywhere, Category = "Core")
+		FString Callsign;
+	UPROPERTY(EditAnywhere, Category = "Core")
+		ECharacterGender Gender = ECharacterGender::Male;
+	UPROPERTY(EditAnywhere, Category = "Core")
+		UTexture2D* Portrait;
+
+
 
 
 

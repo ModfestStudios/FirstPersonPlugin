@@ -6,6 +6,7 @@
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Characters/CharacterInfo.h"
 #include "Characters/CharacterAsset.h"
+#include "Characters/CharacterList.h"
 #include "GameModes/FirstPersonGame.h"
 #include "Math/RandomStream.h"
 #include "CharacterSubsystem.generated.h"
@@ -52,6 +53,9 @@ private:
 	/*EVENTS*/
 public:
 
+	/*called whenever the user "hovers" over a new character*/
+	UPROPERTY(BlueprintAssignable, Category = "Characters")
+		FOnCharacterSelectionChanged OnCharacterHoveredChanged;
 	/*called whenever the user "selects" a new character*/
 	UPROPERTY(BlueprintAssignable, Category = "Characters")
 		FOnCharacterSelectionChanged OnCharacterSelectionChanged;
@@ -68,10 +72,23 @@ public:
 public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection);
 
+	//======================
+	//====INITIALIZATION====
+	//======================
+public:
 
+	
+	UFUNCTION(BlueprintCallable, Category = "Characters|Character Management", meta = (DisplayName = "Initialize Character List (Assets)"))
+		virtual void InitializeCharacterListFromAssets(class UCharacterList* CharacterList);
 	/*clears old list and inserts entire list of playable characters*/
 	UFUNCTION(BlueprintCallable, Category = "Characters|Character Management")
 		virtual void InitCharacters(TArray<class ACharacterInfo*> CharacterList);
+	/*Sorts in place; As Defined leaves the input order unchanged. Alphabetical sorts place null entries last.*/
+	UFUNCTION(BlueprintCallable, Category = "Characters|Character Management")
+		virtual void SortCharacterList(UPARAM(ref) TArray<ACharacterInfo*>& CharacterList, ECharacterSortType SortType);
+	
+	
+	
 	/*adds a character to possible playable characters*/
 	UFUNCTION(BlueprintCallable, Category = "Characters|Character Management")
 		virtual void AddCharacter(class ACharacterInfo* CharacterInfo);
@@ -87,16 +104,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Characters")
 		class ACharacterInfo* CreateCharacterInfoFromAsset(class UCharacterAsset* CharacterAsset, APlayerController* Owner = nullptr);	
 
-
+	//==========================
+	//====HOVERED CHARACTERS====
+	//==========================
+public:
 
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Characters")
 		class AFirstPersonCharacter* SpawnRandomCharacter(TSubclassOf<APawn> PawnClass, class UCharacterSpawnProfile* Profile, const FTransform& SpawnTransform, AController* Controller, ACharacterInfo* ExistingCharacterInfo = nullptr);
 
 	/*character selection*/
-	UFUNCTION(BlueprintCallable, Category = "Characters")
-		virtual void SetHoveredCharacter(class ACharacterInfo* Character);
-	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Characters")
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Characters|Selection")
 		class ACharacterInfo* GetHoveredCharacter();
+	UFUNCTION(BlueprintCallable, Category = "Characters|Selection")
+		virtual void SetHoveredCharacter(class ACharacterInfo* Character);
+	UFUNCTION(BlueprintCallable, Category = "Characters|Selection")
+		virtual void UnhoverCharacter(class ACharacterInfo* Character);
+
+
 
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Characters")
 		class ACharacterInfo* GetSelectedCharacter();

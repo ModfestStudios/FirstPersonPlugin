@@ -3,27 +3,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Missions/Missions.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "MissionSubsystem.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FTeamRosterChanged);
-
-UENUM(BlueprintType)
-enum class EMissionListType : uint8
-{
-	AllMissions,
-	Training,
-	Stealth
-};
-
-UENUM(BlueprintType)
-enum class EMissionType : uint8
-{
-	Training,
-	Assault,
-	Recon,
-	Stealth
-};
 
 /**
  * 
@@ -53,6 +37,9 @@ public:
 private:
 	UPROPERTY() //active mission established when the mission actually loads
 		class AMissionInfo* CurrentMission; 
+
+
+
 	/*list of missions to select froms*/
 	UPROPERTY()
 		TArray<class UMissionAsset*> Missions;
@@ -80,18 +67,28 @@ public:
 	UPROPERTY(BlueprintAssignable)
 		FTeamRosterChanged OnTeamRosterChanged;
 
-	//=================================================================================================
-	//============================================FUNCTIONS============================================
-	//=================================================================================================
+	//=====================================================================================================================================================================================================================================
+	//==============================================================================================================FUNCTIONS==============================================================================================================
+	//=====================================================================================================================================================================================================================================
+
+
+	//==============================================
+	//================INITIALIZATION================
+	//==============================================
+
+	UFUNCTION(BlueprintCallable, Category = "Missions")
+		virtual class AMissionInfo* InitializeMissionFromAsset(class UMissionAsset* MissionAsset);
 
 	//============================================
-	//==============MISSION PLANNING==============
+	//==============MISSION SELECTION=============
 	//============================================
 
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Missions|Current Mission")
 		class AMissionInfo* GetCurrentMission();
 	UFUNCTION(BlueprintCallable, Category = "Missions|Current Mission")
 		virtual void SetCurrentMission(class AMissionInfo* Mission);
+	UFUNCTION(BlueprintCallable, Category = "Missions|Current Mission")
+		virtual void SetCurrentMissionFromAsset(class UMissionAsset* MissionAsset);
 	UFUNCTION(BlueprintCallable, Category = "Missions|Current Mission")
 		virtual void ClearCurrentMission();
 
@@ -122,9 +119,8 @@ public:
 
 
 	//====================================
-	//===============MISSION==============
-	//====================================
-
+	//===============MISSION EXECUTION==============
+	//====================================	
 	
 
 	/*loads the mission in the background asynchronously without enabling it for smoother streaming*/
@@ -147,7 +143,7 @@ public:
 		virtual void SortMissionsAlphabetically(TArray<UMissionAsset*>& InMissions);
 
 	UFUNCTION()
-		virtual void LoadDefaultMissions();
+		virtual void InitializeDefaultMissions();
 
 	//====================================
 	//===============ROSTER===============
