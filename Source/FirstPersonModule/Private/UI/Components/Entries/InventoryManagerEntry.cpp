@@ -2,6 +2,7 @@
 
 
 #include "UI/Components/Entries/InventoryManagerEntry.h"
+#include "Subsystems/InventorySubsystem.h"
 #include "Components/InventoryManagerComponent.h"
 
 void UInventoryManagerEntry::NativeOnListItemObjectSet(UObject* ListItemObject)
@@ -29,4 +30,41 @@ UMaterialInterface* UInventoryManagerEntry::GetInventoryIcon()
 		return InventoryManager->GetInventoryIcon();
 
 	return nullptr;
+}
+
+//================ DRAG UTILITIES ================
+
+bool UInventoryManagerEntry::IsDraggingInventoryItem() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem && Subsystem->IsDraggingInventoryItem();
+}
+
+AInventoryItem* UInventoryManagerEntry::GetDraggedInventoryItem() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem ? Subsystem->GetDraggedInventoryItem() : nullptr;
+}
+
+UDragDropOperation* UInventoryManagerEntry::GetInventoryDragOperation() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem ? Subsystem->GetInventoryDragOperation() : nullptr;
+}
+
+bool UInventoryManagerEntry::IsDraggedItemCompatibleWithInventory(UInventoryManagerComponent* Inventory) const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem && Subsystem->IsDraggedItemCompatibleWithInventory(Inventory);
+}
+
+bool UInventoryManagerEntry::IsDraggedItemCompatibleWithSelectedInventory() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem && Subsystem->IsDraggedItemCompatibleWithSelectedInventory();
 }

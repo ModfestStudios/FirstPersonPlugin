@@ -25,32 +25,21 @@ protected:
 	/*what's currently active for this manager*/
 	UPROPERTY(Replicated)
 		class AInventoryItem* EquippedItem;
-	UPROPERTY(Replicated)
-		class AInventoryItem* PrimaryWeapon;
-	UPROPERTY(Replicated)
-		class AInventoryItem* AlternativeWeapon;
-	UPROPERTY(Replicated)
-		class AInventoryItem* SecondaryWeapon;
 private:
 	/*used to track an item that wants to be equipped but waiting on an action to complete*/
 	UPROPERTY()
 		class AInventoryItem* PendingEquip;
 
 public:
-	/*Primary Weapon - must implement PrimaryWeaponInterface*/
-	UPROPERTY(EditAnywhere, Category = "Inventory", meta = (EditCondition = "bEnablePrimaryWeapon", EditConditionHides, MustImplement = "/Script/FirstPersonModule.PrimaryWeaponInterface", DisplayName = "Primary Weapon"))
-		TSubclassOf<class AInventoryItem> DefaultPrimary;
-	/*Primary Weapon - must implement SecondaryWeaponInterface*/
-	UPROPERTY(EditAnywhere, Category = "Inventory", meta = (EditCondition = "bEnableSecondaryWeapon", EditConditionHides, MustImplement = "/Script/FirstPersonModule.SecondaryWeaponInterface", DisplayName = "Secondary Weapon"))
-		TSubclassOf<class AInventoryItem> DefaultSecondary;
-	/*Primary Weapon - must implement AlternativeWeaponInterface*/
-	UPROPERTY(EditAnywhere, Category = "Inventory", meta = (EditCondition = "bEnableAlternativeWeapon", EditConditionHides, MustImplement = "/Script/FirstPersonModule.AlternativeWeaponInterface", DisplayName = "Alternative Weapon"))
-		TSubclassOf<class AInventoryItem> DefaultAlternative;
 	UPROPERTY(EditAnywhere, Category = "Inventory", meta = (MustImplement = "/Script/FirstPersonModule.InventoryItemInterface", DisplayName = "Inventory", TitleProperty = "DisplayName"))
 		TArray<FInventoryItemSpawnParams> DefaultItems;
 
 	UPROPERTY(EditAnywhere, Category = "Inventory")
 		uint8 SlotCapacity = 20;
+
+    /** Largest item that fits in this manager's storage, independently of slot capacity. */
+    UPROPERTY(EditAnywhere, Replicated, BlueprintReadOnly, Category = "Inventory", meta = (DisplayName = "Max Item Size"))
+    EItemSize MaxItemSize = EItemSize::Medium;
 
 
 	/*the name of this inventory manager name (typically representing the container's name itself) used for UI*/
@@ -64,7 +53,7 @@ public:
     UPROPERTY(EditAnywhere, Category="Inventory|Equipment")
     TSubclassOf<class UInventoryAttachmentComponent> EquipmentSlotComponentClass;
 
-    UPROPERTY(Transient, Replicated, BlueprintReadOnly, Category="Inventory|Equipment")
+    UPROPERTY(Transient, ReplicatedUsing=OnRep_InventoryContents, BlueprintReadOnly, Category="Inventory|Equipment")
     TArray<class UInventoryAttachmentComponent*> EquipmentSlots;
 
 
@@ -77,7 +66,7 @@ protected:
 	//UPROPERTY(Replicated)
 	//	TArray<class AInventoryItem*> Inventory;
 
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing=OnRep_InventoryContents)
 		TArray<TObjectPtr<class UInventoryItemSlot>> InventorySlots;
 
 	UPROPERTY()
@@ -93,24 +82,14 @@ protected:
 		bool bCanEquipItems;
 
 
-	UPROPERTY(EditDefaultsOnly, Category = "Configuration|Primary", meta = (EditCondition = "bCanEquipItems"))
-		bool bEnablePrimaryWeapon;
-
-	/*automatically equips Primary as the CurrentWeapon during initial spawning*/
-	UPROPERTY(EditDefaultsOnly, Category = "Configuration|Primary", meta = (EditConditino = "bEnablePrimaryWeapon"))
-		bool bAutoEquipPrimaryOnSpawn;
-
-
-	UPROPERTY(EditDefaultsOnly, Category = "Configuration|Secondary", meta = (EditCondition = "bCanEquipItems"))
-		bool bEnableSecondaryWeapon;
-	UPROPERTY(EditDefaultsOnly, Category = "Configuration|Alternative", meta = (EditCondition = "bCanEquipItems"))
-		bool bEnableAlternativeWeapon;
-
-
 	//==================
 	//=====VICINITY=====
 	//==================
 public:
+	/*Controls discovery in the nearby container list; does not hide the owning pickup item or disable storage.*/
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Inventory|Vicinity", meta = (DisplayName = "Show In Vicinity"))
+		bool bShowInVicinity = true;
+
 	/*enables tick-based item vicinity checking*/
 	UPROPERTY(EditDefaultsOnly, Category = "Inventory|Vicinity")
 		bool bCheckForItemsInVicinityOnTick = false;
@@ -167,21 +146,9 @@ public:
 	UPROPERTY(BlueprintAssignable)
 		FOnItemEquipped OnItemEquipped;
 	UPROPERTY(BlueprintAssignable)
-		FOnItemEquipped OnPrimaryEquipped;
-	UPROPERTY(BlueprintAssignable)
-		FOnItemEquipped OnSecondaryEquipped;
-	UPROPERTY(BlueprintAssignable)
-		FOnItemEquipped OnAlternativeEquipped;
-	UPROPERTY(BlueprintAssignable)
 		FOnItemAdded OnItemAdded;
 	UPROPERTY(BlueprintAssignable)
 		FOnItemAdded OnItemPickedUp;
-	UPROPERTY(BlueprintAssignable)
-		FOnItemAdded OnPrimaryAssigned;
-	UPROPERTY(BlueprintAssignable)
-		FOnItemAdded OnSecondaryAssigned;
-	UPROPERTY(BlueprintAssignable)
-		FOnItemAdded OnAlternativeAssigned;
 	UPROPERTY(BlueprintAssignable)
 		FOnInventoryManagerOpened OnInventoryManagerOpened;
 	UPROPERTY(BlueprintAssignable)
@@ -226,8 +193,10 @@ public:
 protected:
 	UFUNCTION()
 		virtual void SpawnDefaultInventory();
+public:
 	UFUNCTION(BlueprintCallable, Category = "Inventory")
 		virtual void SpawnInventoryFromLoadout(class AInventoryLoadout* Loadout, bool bClearExisting);
+protected:
 	UFUNCTION(BlueprintCallable, Category = "Inventory")
 		virtual void SpawnInventoryItems(TArray<FInventoryItemSpawnParams> Inventory);
 	UFUNCTION(BlueprintCallable, Category = "Spawning")
@@ -324,25 +293,6 @@ private:
 	//====================================
 
 public:
-	UFUNCTION(BlueprintPure, Category = "Quickslots")
-		virtual class AInventoryItem* GetPrimaryWeapon();
-	UFUNCTION(BlueprintCallable, Category = "Quickslots")
-		virtual void AssignPrimaryWeapon(class AInventoryItem* Weapon);
-	UFUNCTION(BlueprintCallable, Category = "Quickslots")
-		virtual void EquipPrimaryWeapon();
-	UFUNCTION(BlueprintPure, Category = "Quickslots")
-		virtual AInventoryItem* GetSecondaryWeapon();
-	UFUNCTION(BlueprintCallable, Category = "Quickslots")
-		virtual void AssignSecondaryWeapon(class AInventoryItem* Weapon);
-	UFUNCTION(BlueprintCallable, Category = "Quickslots")
-		virtual void EquipSecondaryWeapon();
-	UFUNCTION(BlueprintPure, Category = "Quickslots")
-		virtual AInventoryItem* GetAlternativeWeapon();
-	UFUNCTION(BlueprintCallable, Category = "Quickslots")
-		virtual void AssignAlternativeWeapon(class AInventoryItem* Weapon);
-	UFUNCTION(BlueprintCallable, Category = "Quickslots")
-		virtual void EquipAlternativeWeapon();
-
 	UFUNCTION(BlueprintCallable, Category = "Quickslots")
 		virtual void AssignToQuickslot(class AInventoryItem* ActorToAssign, EQuickslot Quickslot);
 	UFUNCTION(BlueprintCallable, Category = "Quickslots")
@@ -372,12 +322,37 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Inventory|Item Management")
 		bool RemoveItem(class AInventoryItem* Item);
 
+private:
+    UInventoryAttachmentComponent* FindPickupHandSlot(AInventoryItem* Item) const;
+public:
 	UFUNCTION(BlueprintPure, Category = "Interaction")
 		bool CanPickup(class AInventoryItem* Item, bool bLongHeld = false);
 	UFUNCTION(BlueprintCallable, Category = "Interaction")
 		bool PickupItem(class AInventoryItem* Item, const FInteractionContext& Context);
 	UFUNCTION(BlueprintCallable, Category = "Inventory|Item Management")
 		void DropItem(class AInventoryItem* Item);
+
+	// UI requests are routed through the player's owned manager; authority validates the source again.
+	UFUNCTION(BlueprintCallable, Category="Inventory|Drag and Drop")
+	bool RequestEquipDraggedItem(AInventoryItem* Item, UInventoryAttachmentComponent* Target, UInventoryManagerComponent* ExpectedSource);
+	UFUNCTION(BlueprintCallable, Category="Inventory|Drag and Drop")
+	bool RequestDropDraggedItem(AInventoryItem* Item, UInventoryManagerComponent* ExpectedSource);
+	UFUNCTION(BlueprintCallable, Category="Inventory|Drag and Drop")
+	bool RequestStoreDraggedItem(AInventoryItem* Item, UInventoryManagerComponent* Target, UInventoryManagerComponent* ExpectedSource);
+	bool TryEquipDraggedItem(AInventoryItem* Item, UInventoryAttachmentComponent* Target, UInventoryManagerComponent* ExpectedSource, AInventoryItem* ExpectedEquipment);
+	bool TryDropDraggedItem(AInventoryItem* Item, UInventoryManagerComponent* ExpectedSource);
+
+	bool TryStoreDraggedItem(AInventoryItem* Item, UInventoryManagerComponent* Target, UInventoryManagerComponent* ExpectedSource);
+
+private:
+	UFUNCTION(Server, Reliable)
+	void ServerEquipDraggedItem(AInventoryItem* Item, UInventoryAttachmentComponent* Target, UInventoryManagerComponent* ExpectedSource, AInventoryItem* ExpectedEquipment);
+	UFUNCTION(Server, Reliable)
+	void ServerDropDraggedItem(AInventoryItem* Item, UInventoryManagerComponent* ExpectedSource);
+	UFUNCTION(Server, Reliable)
+	void ServerStoreDraggedItem(AInventoryItem* Item, UInventoryManagerComponent* Target, UInventoryManagerComponent* ExpectedSource);
+	bool CanAccessDragSource(AInventoryItem* Item, UInventoryManagerComponent* ExpectedSource, bool bAllowEquippedItems = false) const;
+	bool bProcessingDragRequest = false;
 
 
 private:
@@ -393,6 +368,8 @@ public:
     UFUNCTION(BlueprintPure, Category="Inventory")
     bool CanStoreLocally(AInventoryItem* Item) const;
     UFUNCTION(BlueprintPure, Category="Inventory")
+    bool IsItemSizeAllowed(EItemSize Size) const;
+    UFUNCTION(BlueprintPure, Category="Inventory")
     bool WouldCreateContainmentCycle(AInventoryItem* Item) const;
 
 public:
@@ -402,6 +379,8 @@ public:
 protected:
 	UFUNCTION()
 		virtual void NativeOnInventoryUpdated();
+	UFUNCTION()
+		void OnRep_InventoryContents();
 
 private:
     TArray<UInventoryManagerComponent*> GetSearchManagers() const;
@@ -444,7 +423,7 @@ public:
 		int32 GetUsedItemCountForSize(EItemSize Size) const;
 
 public:
-	/*returns the amount of slots used by this item size*/
+	/*Fixed cost for non-XS items. XS returns zero; use GetRemainingItemCountForSize for admission checks.*/
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Inventory|Items")
 		int32 GetItemSlotSize(EItemSize Size) const;
 

@@ -14,8 +14,10 @@ class FIRSTPERSONMODULE_API UServerBrowserSearchResult : public UObject
 	friend class UServerSubsystem;
 	friend class FServerDiscoveryAutomationTest;
 
-	//========================================================PROPERTIES=======================================================
 private:
+	//******************
+	//******RESULT******
+	//******************
 	/** Advertised display name of this server. */
 	UPROPERTY(BlueprintGetter = GetServerName, Category = "Server Info", meta = (AllowPrivateAccess = "true"))
 		FString ServerName;
@@ -35,7 +37,8 @@ private:
 	UPROPERTY(BlueprintGetter = IsStale, Category = "Server Info", meta = (AllowPrivateAccess = "true"))
 		bool bIsStale = false;
 	// Monotonic process time; use SecondsSinceLastSeen for display.
-	double LastSeenAt = 0.0;
+	UPROPERTY()
+		double LastSeenAt = 0.0;
 	/** Elapsed time since this session was last returned by discovery. */
 	UPROPERTY(BlueprintGetter = GetSecondsSinceLastSeen, Category = "Server Info", meta = (AllowPrivateAccess = "true"))
 		float SecondsSinceLastSeen = 0.0f;
@@ -51,9 +54,10 @@ private:
 	// Native provider payload, intentionally unavailable for external mutation or Blueprint calls.
 	FOnlineSessionSearchResult SearchResult;
 
-	//========================================================FUNCTIONS========================================================
 
-	//=====================SERVER INFO=====================
+	//=======================
+	//======SERVER INFO======
+	//=======================
 public:
 	/** Advertised display name of this server. */
 	UFUNCTION(BlueprintGetter, Category = "Server Info")
@@ -83,7 +87,9 @@ public:
 	UFUNCTION(BlueprintGetter, Category = "Server Info")
 		EServerConnectionType GetConnectionType() const;
 
-	//=====================CACHE UPDATES=====================
+	//=========================
+	//======CACHE UPDATES======
+	//=========================
 private:
 	/** Copy provider data into this cache entry and reset its age. Only the owning subsystem may initialize results. */
 	void InitOnlineResult(const FOnlineSessionSearchResult& Result);

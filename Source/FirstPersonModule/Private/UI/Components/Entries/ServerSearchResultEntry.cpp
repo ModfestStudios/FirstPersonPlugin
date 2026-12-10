@@ -7,6 +7,9 @@
 /*engine*/
 #include "Engine/GameInstance.h"
 
+//================
+//======LIST======
+//================
 void UServerSearchResultEntry::NativeOnListItemObjectSet(UObject* ListItemObject)
 {
 	SearchResult = Cast<UServerBrowserSearchResult>(ListItemObject);
@@ -17,7 +20,7 @@ void UServerSearchResultEntry::NativeOnListItemObjectSet(UObject* ListItemObject
 
 void UServerSearchResultEntry::NativeOnItemSelectionChanged(bool bIsSelected)
 {
-	UServerSubsystem* ServerSubsystem = GetGameInstance()->GetSubsystem<UServerSubsystem>();
+	UServerSubsystem* ServerSubsystem = GetGameInstance() ? GetGameInstance()->GetSubsystem<UServerSubsystem>() : nullptr;
 
 	/*select*/
 	if (bIsSelected)
@@ -36,3 +39,4 @@ void UServerSearchResultEntry::NativeOnItemSelectionChanged(bool bIsSelected)
 
 	Execute_BP_OnItemSelectionChanged(Cast<UObject>(this), bIsSelected);
 }
+

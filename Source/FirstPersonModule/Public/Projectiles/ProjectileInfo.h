@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/DataAsset.h"
+#include "Damage/DamageType_Bullet.h"
 #include "ProjectileInfo.generated.h"
 
 /**
@@ -20,6 +21,8 @@ public:
 		bool bUseVariableDamage;
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "General")
 		float Damage = 25.0f;
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category="General")
+    TSubclassOf<UDamageType> DamageType = UDamageType_Bullet::StaticClass();
 	/*damage percentage based on dinstance traveled in meters*/
 	UPROPERTY(EditAnywhere, Category = "General", meta = (EditCondition = "bUseVariableDamage", EditConditionHides))
 		FRuntimeFloatCurve DamageCurve;

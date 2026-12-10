@@ -30,6 +30,13 @@ private:
 	/*any attack that still exists in the world actively*/
 	UPROPERTY()
 		TArray<FActiveAttack> Attacks;
+	// Per-creature history; weak keys do not keep actors or assets alive.
+	struct FAttackUseHistory
+	{
+		double LastAnyAttackTime = -1.0;
+		TMap<TWeakObjectPtr<const UAttackAsset>, double> LastUseByAttack;
+	};
+	TMap<TWeakObjectPtr<AActor>, FAttackUseHistory> AttackHistory;
 
 
 	//===================================================================================================================================================================================================================
@@ -49,6 +56,8 @@ public:
 protected:
 	UFUNCTION()
 		virtual void ProcessAttacks(float DeltaTime);
+	// Record hits before dispatch; defer callbacks until attack iteration has finished.
+	void ProcessAttackHits(FActiveAttack& Attack, const TArray<FHitResult>& Hits, const FVector& Direction, TArray<TFunction<void()>>& PendingDamage);
 	
 
 	
@@ -60,10 +69,14 @@ public:
 	UFUNCTION()
 		virtual void ActivateAttackVolume(AActor* Attacker, FName VolumeName);
 
+	// Execution lifecycle and montage notify routing.
+	TSharedPtr<FAttackExecutionState> StartAttack(UAttackAsset* Attack, AActor* Attacker);
+	void CancelAttack(const TSharedPtr<FAttackExecutionState>& Execution);
+	void SetAttackVolumeWindow(class USkeletalMeshComponent* Mesh, int32 MontageInstanceID, FName VolumeName, bool bBegin);
+
 
 protected:
-	UFUNCTION()
-		virtual void AddAttack(class UAttackAsset* Attack, AActor* Attacker);
+	virtual TSharedPtr<FAttackExecutionState> AddAttack(class UAttackAsset* Attack, AActor* Attacker);
 	UFUNCTION()
 		virtual void RemoveAttack(int32 AttackIndex);
 
@@ -72,5 +85,12 @@ protected:
 	/*performs a sweeping trace returning all actors in that trace*/
 	UFUNCTION(BlueprintCallable, Category ="Combat|Melee")
 		TArray<FHitResult> PerformMeleeTrace(FVector TraceStart, FVector Direction, float Range, EAttackTraceShape CollisionShape, FVector ShapeExtent, FRotator ShapeRotation, AActor* Instigator, const TArray<AActor*>& IgnoredActors, bool bDebug = false);
+
+	// Attack history
+public:
+	bool GetLastAttackUseTime(AActor* Attacker, const UAttackAsset* Attack, bool bAnyAttack, double& Timestamp) const;
+private:
+	void RecordAttackUse(AActor* Attacker, UAttackAsset* Attack);
+	void PruneAttackHistory();
 	
 };

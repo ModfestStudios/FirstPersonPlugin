@@ -35,6 +35,13 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Character", meta = (ExposeOnSpawn = "TRUE"))
 		UTexture2D* Portrait;
 
+	
+	UPROPERTY(ReplicatedUsing = OnRep_Appearance, BlueprintReadOnly, Category = "Character", meta = (ExposeOnSpawn = "TRUE"))
+		ECharacterGender Gender = ECharacterGender::Male;
+	UPROPERTY(ReplicatedUsing = OnRep_Appearance, BlueprintReadOnly, Category = "Character")
+		TObjectPtr<class USkeletalMesh> BodyMesh;
+
+	FSimpleMulticastDelegate OnAppearanceChanged;
 
 
 	/*the roster we're assigned to*/
@@ -75,5 +82,12 @@ public:
 		virtual void SetAssignedRoster(class ARosterInfo* Roster);
 	UFUNCTION()
 		virtual void ClearAssignedRoster();
+
+	UFUNCTION()
+		void OnSpawnOwnerDestroyed(AActor* DestroyedOwner);
+
+protected:
+	UFUNCTION()
+		void OnRep_Appearance();
 
 };

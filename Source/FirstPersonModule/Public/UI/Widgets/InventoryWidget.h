@@ -18,6 +18,8 @@ class FIRSTPERSONMODULE_API UInventoryWidget : public UUserWidget
 	GENERATED_BODY()
 public:
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Inventory|Drag and Drop")
+	bool bAcceptVicinityDrops = false;
 
 private:
 
@@ -48,6 +50,7 @@ public:
 	virtual void SynchronizeProperties() override;
 
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	virtual bool NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
 
 
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Inventory Widget")
@@ -101,4 +104,17 @@ public:
 	
 	class UInventorySubsystem* GetInventorySubsystem();
 	
+
+public:
+    // Drag utilities delegate to the shared subsystem; no widget-owned drag state.
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggingInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class AInventoryItem* GetDraggedInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class UDragDropOperation* GetInventoryDragOperation() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithInventory(class UInventoryManagerComponent* Inventory) const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithSelectedInventory() const;
 };

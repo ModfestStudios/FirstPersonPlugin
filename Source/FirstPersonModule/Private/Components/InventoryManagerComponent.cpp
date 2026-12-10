@@ -2,6 +2,7 @@
 
 /*inventory*/
 #include "Components/InventoryManagerComponent.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
 #include "UObject/GarbageCollection.h"
 #include "Inventory/InventoryItem.h"
 #include "Components/InventoryItemComponent.h"
@@ -37,12 +38,10 @@ void UInventoryManagerComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProp
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(UInventoryManagerComponent, EquippedItem);
-	DOREPLIFETIME(UInventoryManagerComponent, PrimaryWeapon);
-	DOREPLIFETIME(UInventoryManagerComponent, SecondaryWeapon);
-	DOREPLIFETIME(UInventoryManagerComponent, AlternativeWeapon);
 	//DOREPLIFETIME(UInventoryManagerComponent, Inventory);
 	DOREPLIFETIME(UInventoryManagerComponent, InventorySlots);
 	DOREPLIFETIME(UInventoryManagerComponent, EquipmentSlots);
+    DOREPLIFETIME(UInventoryManagerComponent, MaxItemSize);
 }
 
 bool UInventoryManagerComponent::ReplicateSubobjects(UActorChannel* Channel, FOutBunch* Bunch, FReplicationFlags* RepFlags)
@@ -64,10 +63,6 @@ UInventoryManagerComponent::UInventoryManagerComponent()
 	Quickslots.Init(nullptr, 11);
 	EquipmentSlotComponentClass = UInventoryAttachmentComponent::StaticClass();
 	bCanEquipItems = true;
-	bEnablePrimaryWeapon = true;
-	bAutoEquipPrimaryOnSpawn = true;
-	bEnableSecondaryWeapon = true;
-	bEnableAlternativeWeapon = true;
 
 	/*replication*/
 	SetIsReplicatedByDefault(true);
@@ -222,15 +217,7 @@ void UInventoryManagerComponent::SpawnInventoryFromLoadout(AInventoryLoadout* Lo
         return;
     if (bClearExisting) ClearInventory();
 
-    TArray<FInventoryItemSpawnParams> Entries = Loadout->Items;
-
-    for (FInventoryItemSpawnParams Entry : {Loadout->PrimaryWeapon, Loadout->SecondaryWeapon, Loadout->AlternativeWeapon})
-        if (Entry.ItemClass)
-        {
-            Entry.bEquipOnSpawn = true;
-            Entries.Add(Entry);
-        }
-    SpawnInventoryItems(Entries);
+    SpawnInventoryItems(Loadout->Items);
 }
 
 void UInventoryManagerComponent::SpawnInventoryItems(TArray<FInventoryItemSpawnParams> Inventory)
@@ -272,9 +259,10 @@ void UInventoryManagerComponent::SpawnInventoryItems(TArray<FInventoryItemSpawnP
 
             if (Component) Component->Condition = Params.Condition;
 
-            const bool bAutoEquip = Params.bEquipOnSpawn || (Component && Component->bAutoEquip);
+            const bool bAutoEquip = !Params.EquipmentSlotID.IsNone() || Params.bEquipOnSpawn || (Component && Component->bAutoEquip);
+            const bool bEquipped = bAutoEquip && (Params.EquipmentSlotID.IsNone() ? TryEquipItem(Item) : CommitEquipment(Item, GetEquipmentSlot(Params.EquipmentSlotID)));
 
-            if (!(bAutoEquip && TryEquipItem(Item)) && !AddItem(Item))
+            if (!bEquipped && !AddItem(Item))
                 UE_LOG(LogInventoryModule, Warning, TEXT("%s: default item %s could not fit; left in the world."), *GetNameSafe(GetOwner()), *GetNameSafe(Item));
         }
 }
@@ -451,11 +439,11 @@ UInventoryAttachmentComponent* UInventoryManagerComponent::FindEquipmentSlot(AIn
         return nullptr;
     // Specialized slots across this manager and its directly equipped containers come before hands.
     for (UInventoryManagerComponent* Manager : GetSearchManagers())
-        if (!Manager->WouldCreateContainmentCycle(Item))
+        if (Manager->bCanEquipItems && !Manager->WouldCreateContainmentCycle(Item))
             for (UInventoryAttachmentComponent* Slot : Manager->EquipmentSlots)
                 if (IsValid(Slot) && Slot->Config.SlotKind == EInventoryEquipmentSlotKind::Equipment && Slot->CanAcceptItem(Item))
                     return Slot;
-    if (bIncludeHands && !WouldCreateContainmentCycle(Item))
+    if (bIncludeHands && bCanEquipItems && !WouldCreateContainmentCycle(Item))
         for (EInventoryEquipmentSlotKind Kind : {EInventoryEquipmentSlotKind::MainHand, EInventoryEquipmentSlotKind::OffHand})
             for (UInventoryAttachmentComponent* Slot : EquipmentSlots)
                 if (IsValid(Slot) && Slot->Config.SlotKind == Kind && Slot->CanAcceptItem(Item))
@@ -476,7 +464,7 @@ UInventoryAttachmentComponent* UInventoryManagerComponent::GetEquipmentSlotByCla
     if (!ItemClass)
         return nullptr;
     for (UInventoryAttachmentComponent* Slot : EquipmentSlots)
-        if (IsValid(Slot) && Slot->Config.AcceptedItemClass && ItemClass->IsChildOf(Slot->Config.AcceptedItemClass))
+        if (IsValid(Slot) && Slot->AcceptsItemClass(ItemClass->GetDefaultObject<AInventoryItem>()))
             return Slot;
     return nullptr;
 }
@@ -606,77 +594,6 @@ bool UInventoryManagerComponent::CommitEquipment(AInventoryItem* Item, UInventor
 //===================QUICKSLOTS===================
 //================================================
 
-AInventoryItem* UInventoryManagerComponent::GetPrimaryWeapon()
-{
-	return PrimaryWeapon;
-}
-
-void UInventoryManagerComponent::AssignPrimaryWeapon(AInventoryItem* Weapon)
-{
-	if (!Weapon)
-		return;
-
-	if (bCanEquipItems && bEnablePrimaryWeapon)
-		PrimaryWeapon = Weapon;
-
-	if (OnPrimaryAssigned.IsBound())
-		OnPrimaryAssigned.Broadcast(this, GetOwner(), PrimaryWeapon);
-}
-
-void UInventoryManagerComponent::EquipPrimaryWeapon()
-{
-	if (bCanEquipItems && bEnablePrimaryWeapon && PrimaryWeapon)
-		Equip(PrimaryWeapon);
-}
-
-AInventoryItem* UInventoryManagerComponent::GetSecondaryWeapon()
-{
-	return SecondaryWeapon;
-}
-
-void UInventoryManagerComponent::AssignSecondaryWeapon(AInventoryItem* Weapon)
-{
-	if (!Weapon)
-		return;
-
-	if (bCanEquipItems && bEnableSecondaryWeapon)
-		SecondaryWeapon = Weapon;
-
-
-	if (OnSecondaryAssigned.IsBound())
-		OnSecondaryAssigned.Broadcast(this, GetOwner(), SecondaryWeapon);
-}
-
-void UInventoryManagerComponent::EquipSecondaryWeapon()
-{
-	if (bCanEquipItems && bEnableSecondaryWeapon && SecondaryWeapon)
-		Equip(SecondaryWeapon);
-}
-
-AInventoryItem* UInventoryManagerComponent::GetAlternativeWeapon()
-{
-	return AlternativeWeapon;
-}
-
-void UInventoryManagerComponent::AssignAlternativeWeapon(AInventoryItem* Weapon)
-{
-	if (!Weapon)
-		return;
-
-	if (bCanEquipItems && bEnableAlternativeWeapon)
-		AlternativeWeapon = Weapon;
-
-
-	if (OnAlternativeAssigned.IsBound())
-		OnAlternativeAssigned.Broadcast(this, GetOwner(), AlternativeWeapon);
-}
-
-void UInventoryManagerComponent::EquipAlternativeWeapon()
-{
-	if (bCanEquipItems && bEnableAlternativeWeapon && AlternativeWeapon)
-		Equip(AlternativeWeapon);
-}
-
 void UInventoryManagerComponent::AssignToQuickslot(AInventoryItem* ActorToAssign, EQuickslot Quickslot)
 {
 	/*safety check*/
@@ -776,6 +693,18 @@ bool UInventoryManagerComponent::RemoveItem(AInventoryItem* Item)
     return true;
 }
 
+UInventoryAttachmentComponent* UInventoryManagerComponent::FindPickupHandSlot(AInventoryItem* Item) const
+{
+    if (!bCanEquipItems || !IsValid(Item) || WouldCreateContainmentCycle(Item))
+        return nullptr;
+    // A held pickup deliberately targets hands, including an occupied hand for a safe swap.
+    for (EInventoryEquipmentSlotKind Kind : {EInventoryEquipmentSlotKind::MainHand, EInventoryEquipmentSlotKind::OffHand})
+        for (UInventoryAttachmentComponent* Slot : EquipmentSlots)
+            if (IsValid(Slot) && Slot->InventoryManager == this && Slot->Config.SlotKind == Kind && Slot->AcceptsItemClass(Item))
+                return Slot;
+    return nullptr;
+}
+
 bool UInventoryManagerComponent::CanPickup(AInventoryItem* Item, bool bLongHeld)
 {
     if (!IsValid(Item))
@@ -786,14 +715,34 @@ bool UInventoryManagerComponent::CanPickup(AInventoryItem* Item, bool bLongHeld)
     if (!Component || Component->GetItemPresence() != EItemPresence::World ||
         !IInventoryItemInterface::Execute_CanBePickedUp(Item))
         return false;
-    return bLongHeld ? FindEquipmentSlot(Item) != nullptr : FindStorageForItem(Item) != nullptr;
+    if (bLongHeld)
+        return FindPickupHandSlot(Item) != nullptr;
+    return FindEquipmentSlot(Item, false) != nullptr || FindStorageForItem(Item) != nullptr;
 }
 
 bool UInventoryManagerComponent::PickupItem(AInventoryItem* Item, const FInteractionContext& Context)
 {
+    UInventoryAttachmentComponent* Slot = nullptr;
+    bool bPickedUp = false;
+
     if (!GetOwner() || !GetOwner()->HasAuthority() || !CanPickup(Item, Context.bLongHeld))
         return false;
-    if (!(Context.bLongHeld ? TryEquipItem(Item) : AddItem(Item)))
+    if (Context.bLongHeld)
+    {
+        Slot = FindPickupHandSlot(Item);
+        bPickedUp = Slot && TryEquipDraggedItem(Item, Slot, nullptr, Slot->GetAttachedItem());
+    }
+    else
+    {
+        // Ordinary pickup fills an empty specialized slot before trying carried storage.
+        // Never use the drag/swap path or displace an existing item automatically.
+        Slot = FindEquipmentSlot(Item, false);
+        if (Slot && IsValid(Slot->InventoryManager))
+            bPickedUp = Slot->InventoryManager->CommitEquipment(Item, Slot, Cast<AFirstPersonCharacter>(GetOwner()));
+        if (!bPickedUp)
+            bPickedUp = AddItem(Item);
+    }
+    if (!bPickedUp)
         return false;
     OnItemPickedUp.Broadcast(this, GetOwner(), Item);
     if (IInventoryItemInterface* Interface = Cast<IInventoryItemInterface>(Item))
@@ -808,18 +757,297 @@ void UInventoryManagerComponent::DropItem(AInventoryItem* Item)
         return;
 
     UInventoryItemComponent* Component = GetItemComponent(Item);
+    UInventoryManagerComponent* Source = Component ? Component->InventoryManager : nullptr;
+    AActor* DropActor = GetOwner();
+    FTransform DropTransform;
 
-    if (!Component || Component->InventoryManager != this)
+    if (!Component || !IsValid(Source) || !GetSearchManagers().Contains(Source))
         return;
+    while (Cast<AInventoryItem>(DropActor) && DropActor->GetOwner())
+        DropActor = DropActor->GetOwner();
+    if (!Item->FindSafeDropTransform(DropActor, DropTransform))
+        return;
+    Item->PrepareDropTransform(DropTransform);
     if (IInventoryItemInterface* Interface = Cast<IInventoryItemInterface>(Item))
-        Interface->StartDrop(Cast<AFirstPersonCharacter>(GetOwner()), Component, this);
-    if (!RemoveItem(Item))
+        Interface->StartDrop(Cast<AFirstPersonCharacter>(DropActor), Component, Source);
+    if (!Source->RemoveItem(Item))
         return;
     if (IInventoryItemInterface* Interface = Cast<IInventoryItemInterface>(Item))
     {
-        Interface->OnItemDropped(GetOwner());
-        Interface->StopDrop(Cast<AFirstPersonCharacter>(GetOwner()), Component, this, EInventoryItemOperationEndReason::Completed);
+        Interface->OnItemDropped(DropActor);
+        Interface->StopDrop(Cast<AFirstPersonCharacter>(DropActor), Component, Source, EInventoryItemOperationEndReason::Completed);
     }
+    if (UInventorySubsystem* Subsystem = GetWorld()->GetSubsystem<UInventorySubsystem>())
+        Subsystem->RegisterInventoryItem(Item);
+    UpdateInventoryItemsInVicinity();
+    NativeOnInventoryUpdated();
+}
+
+bool UInventoryManagerComponent::RequestEquipDraggedItem(AInventoryItem* Item, UInventoryAttachmentComponent* Target, UInventoryManagerComponent* ExpectedSource)
+{
+    if (!IsValid(GetOwner()) || !IsValid(Target) || !IsValid(Item))
+        return false;
+    if (GetOwner()->HasAuthority())
+        return TryEquipDraggedItem(Item, Target, ExpectedSource, Target->GetAttachedItem());
+    ServerEquipDraggedItem(Item, Target, ExpectedSource, Target->GetAttachedItem());
+    return true; // Accepted for server validation, not an optimistic inventory mutation.
+}
+
+bool UInventoryManagerComponent::RequestDropDraggedItem(AInventoryItem* Item, UInventoryManagerComponent* ExpectedSource)
+{
+    if (!IsValid(GetOwner()) || !IsValid(Item))
+        return false;
+    if (GetOwner()->HasAuthority())
+        return TryDropDraggedItem(Item, ExpectedSource);
+    ServerDropDraggedItem(Item, ExpectedSource);
+    return true;
+}
+
+bool UInventoryManagerComponent::RequestStoreDraggedItem(AInventoryItem* Item, UInventoryManagerComponent* Target, UInventoryManagerComponent* ExpectedSource)
+{
+    if (!IsValid(GetOwner()) || !IsValid(Target) || !IsValid(Item))
+        return false;
+    if (GetOwner()->HasAuthority())
+        return TryStoreDraggedItem(Item, Target, ExpectedSource);
+    ServerStoreDraggedItem(Item, Target, ExpectedSource);
+    return true; // The server decides whether the transfer can commit.
+}
+
+bool UInventoryManagerComponent::TryEquipDraggedItem(AInventoryItem* Item, UInventoryAttachmentComponent* Target, UInventoryManagerComponent* ExpectedSource, AInventoryItem* ExpectedEquipment)
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority() || bProcessingDragRequest || !bCanEquipItems || !IsValid(Target) || !EquipmentSlots.Contains(Target) || Target->InventoryManager != this || !CanAccessDragSource(Item, ExpectedSource, true) || WouldCreateContainmentCycle(Item))
+        return false;
+
+    AInventoryItem* Displaced = Target->GetAttachedItem();
+    UInventoryItemComponent* IncomingComponent = GetItemComponent(Item);
+    UInventoryItemComponent* DisplacedComponent = GetItemComponent(Displaced);
+    UInventoryItemSlot* SourceEntry = nullptr;
+    AFirstPersonCharacter* User = Cast<AFirstPersonCharacter>(GetOwner());
+
+    if (Displaced != ExpectedEquipment || Displaced == Item)
+        return false;
+    if (IsValid(Displaced) && (!DisplacedComponent || DisplacedComponent->InventoryManager != this || DisplacedComponent->AttachmentSlot != Target))
+        return false;
+
+    // Compatible drops equip/swap. A mismatched item targets the inventory of the
+    // exact equipped occupant observed by the request, never another container.
+    if (!Target->AcceptsItemClass(Item))
+    {
+        UInventoryManagerComponent* Storage = Target->GetAttachedInventoryManager();
+
+        return IsValid(Storage) && TryStoreDraggedItem(Item, Storage, ExpectedSource);
+    }
+
+    TGuardValue<bool> RequestGuard(bProcessingDragRequest, true);
+
+    if (!Displaced)
+    {
+        const bool bEquipped = CommitEquipment(Item, Target, User);
+
+        if (bEquipped)
+            UpdateInventoryItemsInVicinity();
+        return bEquipped;
+    }
+
+    if (IncomingComponent->GetItemPresence() == EItemPresence::Attached)
+    {
+        UInventoryAttachmentComponent* SourceSlot = IncomingComponent->AttachmentSlot;
+        const bool bSwapSlots = SourceSlot->AcceptsItemClass(Displaced);
+        UInventoryManagerComponent* Storage = bSwapSlots ? nullptr : FindStorageForItem(Displaced);
+        UInventoryItemSlot* StorageEntry = nullptr;
+
+        if (!bSwapSlots && !Storage)
+            return false;
+        if (!bSwapSlots)
+        {
+            StorageEntry = NewObject<UInventoryItemSlot>(Storage);
+            if (!StorageEntry)
+                return false;
+            StorageEntry->InventoryItem = Displaced;
+            StorageEntry->ItemClass = Displaced->GetClass();
+            StorageEntry->SetOwner(Storage);
+        }
+        // Both destinations were validated before either source is released.
+        ReleaseItem(Item);
+        ReleaseItem(Displaced);
+        RegisterItem(Item);
+        Target->AttachedItem = Item;
+        IncomingComponent->AttachmentSlot = Target;
+        IncomingComponent->SetItemPresence(EItemPresence::Attached);
+        IncomingComponent->DisableCollision();
+        Target->ApplyAttachment();
+        if (bSwapSlots)
+        {
+            RegisterItem(Displaced);
+            SourceSlot->AttachedItem = Displaced;
+            DisplacedComponent->AttachmentSlot = SourceSlot;
+            DisplacedComponent->SetItemPresence(EItemPresence::Attached);
+            DisplacedComponent->DisableCollision();
+            SourceSlot->ApplyAttachment();
+        }
+        else
+        {
+            Storage->InventorySlots.Add(StorageEntry);
+            Storage->RegisterItem(Displaced);
+            DisplacedComponent->EquipState = EEquipState::NONE;
+            DisplacedComponent->SetItemPresence(EItemPresence::Storage);
+            DisplacedComponent->DisableCollision();
+        }
+        EquippedItem = GetEquippedItem();
+        if (bSwapSlots)
+            DisplacedComponent->BeginEquip(User);
+        else if (IInventoryItemInterface* Interface = Cast<IInventoryItemInterface>(Displaced))
+        {
+            Interface->StartUnequipping(User, DisplacedComponent, this);
+            Interface->OnItemStored(Storage->GetOwner());
+            Interface->StopUnequipping(User, DisplacedComponent, this, EInventoryItemOperationEndReason::Completed);
+        }
+        IncomingComponent->BeginEquip(User);
+        if (Storage && Storage != this)
+            Storage->NativeOnInventoryUpdated();
+        NativeOnInventoryUpdated();
+        return true;
+    }
+
+    if (!ExpectedSource)
+    {
+        // Ground pickup swaps use the same floor search and DropItem lifecycle as a manual drop.
+        FTransform DropTransform;
+
+        if (!Displaced->FindSafeDropTransform(GetOwner(), DropTransform))
+            return false;
+        DropItem(Displaced);
+        if (Displaced->GetItemPresence() != EItemPresence::World || Target->IsItemEquipped())
+            return false;
+        const bool bEquipped = CommitEquipment(Item, Target, User);
+
+        UpdateInventoryItemsInVicinity();
+        return bEquipped;
+    }
+
+    // Reject containment cycles (e.g. exchanging a backpack with an item inside that backpack).
+    if (ExpectedSource->WouldCreateContainmentCycle(Displaced) || ExpectedSource->SlotCapacity == 0 || !ExpectedSource->IsItemSizeAllowed(Displaced->GetItemSize()))
+        return false;
+
+    int32 UsedSlots = 0;
+    int32 ExtraSmallCount = 0;
+
+    for (UInventoryItemSlot* Entry : ExpectedSource->InventorySlots)
+    {
+        if (!IsValid(Entry))
+            continue;
+        if (Entry->InventoryItem == Item)
+            SourceEntry = Entry;
+        const EItemSize Size = Entry->InventoryItem == Item ? Displaced->GetItemSize() : Entry->GetItemSize();
+
+        if (Size == EItemSize::ExtraSmall)
+            ++ExtraSmallCount;
+        else
+            UsedSlots += GetItemSlotSize(Size);
+    }
+    if (!SourceEntry || UsedSlots + ExtraSmallCount / INVENTORY_XS_ITEMS_PER_SLOT > ExpectedSource->SlotCapacity)
+        return false;
+
+    UInventoryItemSlot* ReplacementEntry = NewObject<UInventoryItemSlot>(ExpectedSource);
+
+    if (!ReplacementEntry)
+        return false;
+    ReplacementEntry->InventoryItem = Displaced;
+    ReplacementEntry->ItemClass = Displaced->GetClass();
+    ReplacementEntry->SetOwner(ExpectedSource);
+    // Commit both ownership changes before notifying gameplay/UI listeners.
+    ExpectedSource->ReleaseItem(Item);
+    ReleaseItem(Displaced);
+    ExpectedSource->InventorySlots.Add(ReplacementEntry);
+    ExpectedSource->RegisterItem(Displaced);
+    DisplacedComponent->SetItemPresence(EItemPresence::Storage);
+    DisplacedComponent->EquipState = EEquipState::NONE;
+    DisplacedComponent->DisableCollision();
+    RegisterItem(Item);
+    Target->AttachedItem = Item;
+    IncomingComponent->AttachmentSlot = Target;
+    IncomingComponent->SetItemPresence(EItemPresence::Attached);
+    IncomingComponent->DisableCollision();
+    Target->ApplyAttachment();
+    if (Target->Config.SlotKind == EInventoryEquipmentSlotKind::MainHand)
+        EquippedItem = Item;
+    if (IInventoryItemInterface* Interface = Cast<IInventoryItemInterface>(Displaced))
+    {
+        Interface->StartUnequipping(User, DisplacedComponent, this);
+        Interface->OnItemStored(ExpectedSource->GetOwner());
+        Interface->StopUnequipping(User, DisplacedComponent, this, EInventoryItemOperationEndReason::Completed);
+    }
+    IncomingComponent->BeginEquip(User);
+    ExpectedSource->NativeOnInventoryUpdated();
+    NativeOnInventoryUpdated();
+    return true;
+}
+
+bool UInventoryManagerComponent::TryDropDraggedItem(AInventoryItem* Item, UInventoryManagerComponent* ExpectedSource)
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority() || bProcessingDragRequest || !IsValid(ExpectedSource) || !GetSearchManagers().Contains(ExpectedSource) || !CanAccessDragSource(Item, ExpectedSource, true))
+        return false;
+
+    TGuardValue<bool> RequestGuard(bProcessingDragRequest, true);
+
+    DropItem(Item);
+    return IsValid(Item) && Item->GetItemPresence() == EItemPresence::World;
+}
+
+bool UInventoryManagerComponent::TryStoreDraggedItem(AInventoryItem* Item, UInventoryManagerComponent* Target, UInventoryManagerComponent* ExpectedSource)
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority() || bProcessingDragRequest || !IsValid(Target) || !GetSearchManagers().Contains(Target) || !CanAccessDragSource(Item, ExpectedSource, true))
+        return false;
+    if (Target == ExpectedSource && Item->GetItemPresence() == EItemPresence::Storage)
+        return true;
+
+    TGuardValue<bool> RequestGuard(bProcessingDragRequest, true);
+
+    // Store in the displayed container only; never silently redirect to another pocket.
+    if (!Target->CommitStorage(Item))
+        return false;
+    if (!ExpectedSource)
+    {
+        OnItemPickedUp.Broadcast(this, GetOwner(), Item);
+        if (IInventoryItemInterface* Interface = Cast<IInventoryItemInterface>(Item))
+            Interface->OnItemPickedUp(GetOwner(), FInteractionContext(false));
+    }
+    UpdateInventoryItemsInVicinity();
+    NativeOnInventoryUpdated();
+    return true;
+}
+
+void UInventoryManagerComponent::ServerEquipDraggedItem_Implementation(AInventoryItem* Item, UInventoryAttachmentComponent* Target, UInventoryManagerComponent* ExpectedSource, AInventoryItem* ExpectedEquipment)
+{
+    TryEquipDraggedItem(Item, Target, ExpectedSource, ExpectedEquipment);
+}
+
+void UInventoryManagerComponent::ServerDropDraggedItem_Implementation(AInventoryItem* Item, UInventoryManagerComponent* ExpectedSource)
+{
+    TryDropDraggedItem(Item, ExpectedSource);
+}
+
+void UInventoryManagerComponent::ServerStoreDraggedItem_Implementation(AInventoryItem* Item, UInventoryManagerComponent* Target, UInventoryManagerComponent* ExpectedSource)
+{
+    TryStoreDraggedItem(Item, Target, ExpectedSource);
+}
+
+bool UInventoryManagerComponent::CanAccessDragSource(AInventoryItem* Item, UInventoryManagerComponent* ExpectedSource, bool bAllowEquippedItems) const
+{
+    UInventoryItemComponent* Component = IsValid(Item) ? Item->GetItemComponent() : nullptr;
+
+    if (!Component || !GetOwner() || Component->InventoryManager != ExpectedSource || Component->EquipState == EEquipState::Equipping || Component->EquipState == EEquipState::Unequipping)
+        return false;
+    if (!ExpectedSource)
+        return Component->GetItemPresence() == EItemPresence::World && IInventoryItemInterface::Execute_CanBePickedUp(Item) && FVector::DistSquared(Item->GetActorLocation(), GetOwner()->GetActorLocation()) <= FMath::Square(MaxVicinityItemDistance);
+    if (bAllowEquippedItems && ExpectedSource == this && Component->GetItemPresence() == EItemPresence::Attached)
+    {
+        UInventoryAttachmentComponent* Hand = Component->AttachmentSlot;
+
+        return IsValid(Hand) && EquipmentSlots.Contains(Hand) && Hand->InventoryManager == this && Hand->GetAttachedItem() == Item;
+    }
+    // Only the player's carried storage is accepted; never pull items from another player's inventory.
+    return IsValid(ExpectedSource) && GetSearchManagers().Contains(ExpectedSource) && Component->GetItemPresence() == EItemPresence::Storage && ExpectedSource->ContainsItem(Item);
 }
 
 void UInventoryManagerComponent::StoreItem(AInventoryItem* Item)
@@ -846,12 +1074,33 @@ UInventoryManagerComponent* UInventoryManagerComponent::FindStorageForItem(AInve
 
 bool UInventoryManagerComponent::CanStoreLocally(AInventoryItem* Item) const
 {
-    if (!IsValid(Item) || !Item->FindComponentByClass<UInventoryItemComponent>() || WouldCreateContainmentCycle(Item))
+    if (!IsValid(Item) || !Item->FindComponentByClass<UInventoryItemComponent>() || !IsItemSizeAllowed(Item->GetItemSize()) || WouldCreateContainmentCycle(Item))
         return false;
     for (UInventoryItemSlot* Slot : InventorySlots)
         if (Slot && Slot->InventoryItem == Item)
             return true;
-    return GetItemSlotSize(Item->GetItemSize()) <= GetRemainingSlotCapacity();
+    return GetRemainingItemCountForSize(Item->GetItemSize()) > 0;
+}
+
+bool UInventoryManagerComponent::IsItemSizeAllowed(EItemSize Size) const
+{
+    // Reject invalid enum values as well as sizes above the configured maximum.
+    const auto Rank = [](EItemSize Value) -> int32
+    {
+        switch (Value)
+        {
+            case EItemSize::ExtraSmall: return 0;
+            case EItemSize::Small: return 1;
+            case EItemSize::Medium: return 2;
+            case EItemSize::Large: return 3;
+            case EItemSize::ExtraLarge: return 4;
+            default: return INDEX_NONE;
+        }
+    };
+    const int32 ItemRank = Rank(Size);
+    const int32 LimitRank = Rank(MaxItemSize);
+
+    return ItemRank != INDEX_NONE && LimitRank != INDEX_NONE && ItemRank <= LimitRank;
 }
 
 bool UInventoryManagerComponent::WouldCreateContainmentCycle(AInventoryItem* Item) const
@@ -890,10 +1139,21 @@ void UInventoryManagerComponent::NativeOnInventoryUpdated()
         return;
 
     if (UInventorySubsystem* Subsystem = World->GetSubsystem<UInventorySubsystem>())
+    {
         Subsystem->NativeOnSelectedInventoryManagerUpdated(this);
+        UInventoryAttachmentComponent* Selected = Subsystem->GetSelectedEquipmentSlot();
+
+        if (IsValid(Selected) && Selected->InventoryManager == this)
+            Subsystem->SetSelectedEquipmentSlot(Selected);
+    }
 
     if (OnInventoryUpdated.IsBound())
         OnInventoryUpdated.Broadcast();
+}
+
+void UInventoryManagerComponent::OnRep_InventoryContents()
+{
+    NativeOnInventoryUpdated();
 }
 
 TArray<UInventoryManagerComponent*> UInventoryManagerComponent::GetSearchManagers() const
@@ -1000,10 +1260,7 @@ bool UInventoryManagerComponent::CanInventorySlotFitInInventory(UInventoryItemSl
 	if (!InventorySlot)
 		return false;
 
-	if (InventorySlot->GetItemSlotSize() > GetRemainingSlotCapacity())
-		return false;
-
-	return true;
+	return GetRemainingItemCountForSize(InventorySlot->GetItemSize()) > 0;
 }
 
 void UInventoryManagerComponent::AddInventorySlotToInventory(UInventoryItemSlot* InventorySlot)
@@ -1063,23 +1320,31 @@ int32 UInventoryManagerComponent::GetUsedSlotCapacity() const
 		UsedSlots += ItemSize;
 	}
 
-	return UsedSlots;
+	return UsedSlots + GetUsedItemCountForSize(EItemSize::ExtraSmall) / INVENTORY_XS_ITEMS_PER_SLOT;
 }
 
 int32 UInventoryManagerComponent::GetMaxItemCountForSize(EItemSize Size) const
 {
 	const int32 InventoryCapacity = SlotCapacity;
 	const int32 ItemSlotSize = GetItemSlotSize(Size);
-	const int32 CapacityForSize = InventoryCapacity / ItemSlotSize;
 
+	if (InventoryCapacity == 0 || !IsItemSizeAllowed(Size))
+		return 0;
+	if (Size == EItemSize::ExtraSmall)
+		return InventoryCapacity * INVENTORY_XS_ITEMS_PER_SLOT + INVENTORY_XS_ITEMS_PER_SLOT - 1;
 
-	return CapacityForSize;
+	return InventoryCapacity / ItemSlotSize;
 }
 
 int32 UInventoryManagerComponent::GetRemainingItemCountForSize(EItemSize Size) const
 {
 	const int32 RemainingSlots = GetRemainingSlotCapacity();
 	const int32 ItemSlotSize = GetItemSlotSize(Size);
+
+	if (SlotCapacity == 0 || !IsItemSizeAllowed(Size) || GetUsedSlotCapacity() > SlotCapacity)
+		return 0;
+	if (Size == EItemSize::ExtraSmall)
+		return RemainingSlots * INVENTORY_XS_ITEMS_PER_SLOT + INVENTORY_XS_ITEMS_PER_SLOT - 1 - GetUsedItemCountForSize(Size) % INVENTORY_XS_ITEMS_PER_SLOT;
 
 	if (ItemSlotSize == 0)
 	{
@@ -1111,6 +1376,8 @@ int32 UInventoryManagerComponent::GetItemSlotSize(EItemSize Size) const
 {
 	switch (Size)
 	{
+		case EItemSize::ExtraSmall:
+			return 0; // Charged by complete groups in GetUsedSlotCapacity.
 		case EItemSize::Small:
 			return INVENTORY_SLOT_SIZE_SM;			
 		case EItemSize::Medium:
@@ -1224,6 +1491,9 @@ void UInventoryManagerComponent::OpenInventoryWidget()
 
 		if (OnInventoryManagerOpened.IsBound())
 			OnInventoryManagerOpened.Broadcast();
+
+		if (UInventorySubsystem* ISS = GetWorld()->GetSubsystem<UInventorySubsystem>())
+			ISS->RestoreEquipmentInventorySelection(this);
 	}
 }
 
@@ -1249,6 +1519,9 @@ void UInventoryManagerComponent::CloseInventoryWidget()
 	if (UInventorySubsystem* ISS = GetWorld()->GetSubsystem<UInventorySubsystem>())
 	{
 		ISS->ClearSelectedInventoryManager();
+        if (ISS->GetInventoryDragOperation() && UWidgetBlueprintLibrary::GetDragDroppingContent() == ISS->GetInventoryDragOperation())
+            UWidgetBlueprintLibrary::CancelDragDrop();
+		ISS->ClearInventoryDrag();
 		ISS->ClearHoveredInventoryManager();
 	}
 

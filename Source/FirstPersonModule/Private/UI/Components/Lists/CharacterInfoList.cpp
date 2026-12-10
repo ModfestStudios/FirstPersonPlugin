@@ -38,8 +38,6 @@ void UCharacterInfoList::NativeConstruct()
 
 void UCharacterInfoList::OnSelectionChanged(UObject* Item)
 {
-
-
 	//bool bIsSelected = LIST_CharacterList->IsItemSelected(Item);
 	//ACharacterInfo* Character = Cast<ACharacterInfo>(Item);
 }

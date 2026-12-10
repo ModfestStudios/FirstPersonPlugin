@@ -1,41 +1,39 @@
-// Copyrighted : Modfest Studios 2025-2026
-
-
 #include "AI/Decorators/BTDecorator_HasTarget.h"
 #include "AI/FirstPersonAIController.h"
-#include "Characters/FirstPersonCharacter.h"
-#include "Components/SensesComponent.h"
+#include "Components/BehaviorComponent.h"
+#include "BehaviorTree/BehaviorTreeComponent.h"
 
+//==================== LIFECYCLE ====================
 UBTDecorator_HasTarget::UBTDecorator_HasTarget()
 {
-	//bShowInverseConditionDesc = true;
+    NodeName = "Has Target";
+    Selection.Method = ESetTargetType::BehaviorComponentDecides;
 }
 
+//==================== CONDITIONS ====================
 bool UBTDecorator_HasTarget::CalculateRawConditionValue(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory) const
 {
-	/*initialize*/
-	AFirstPersonAIController* AIController = Cast<AFirstPersonAIController>(OwnerComp.GetAIOwner());
-	
-	if(!AIController)
-		return false;
-	else
-		return AIController->HasTarget();
+    AFirstPersonAIController* Controller = Cast<AFirstPersonAIController>(OwnerComp.GetAIOwner());
+    const UBehaviorComponent* Behavior = Controller ? Controller->GetPawnBehaviorComponent() : nullptr;
+
+    return bCheckCurrentTarget ? Controller && Controller->HasTarget() : Behavior && !Behavior->GetSelectionPool(Selection).IsEmpty();
 }
 
 FString UBTDecorator_HasTarget::GetStaticDescription() const
-{	
-	if(IsInversed())
-		return FString("Does NOT Have a Target");
-	else
-		return FString("Has a Target");
+{
+    return FString::Printf(TEXT("%sHas Target: %s"), IsInversed() ? TEXT("NOT ") : TEXT(""), bCheckCurrentTarget ? TEXT("Current Target") : *Selection.Describe());
 }
 
 void UBTDecorator_HasTarget::DescribeRuntimeValues(const UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTDescriptionVerbosity::Type Verbosity, TArray<FString>& Values) const
 {
-	/*initialize*/
-	AFirstPersonAIController* AIController = Cast<AFirstPersonAIController>(OwnerComp.GetAIOwner());
-	FString TargetString = (AIController && AIController->HasTarget()) ? "Target: " + GetNameSafe(AIController->GetTarget()) : "Target: None";
-	
-	Values.Add(TargetString);
-	
+    AFirstPersonAIController* Controller = Cast<AFirstPersonAIController>(OwnerComp.GetAIOwner());
+    const UBehaviorComponent* Behavior = Controller ? Controller->GetPawnBehaviorComponent() : nullptr;
+
+    if (bCheckCurrentTarget)
+    {
+        Values.Add(FString::Printf(TEXT("Target: %s"), *GetNameSafe(Controller ? Controller->GetTarget() : nullptr)));
+        return;
+    }
+
+    Values.Add(FString::Printf(TEXT("Available candidates: %d (no draw)"), Behavior ? Behavior->GetSelectionPool(Selection).Num() : 0));
 }

@@ -2,6 +2,10 @@
 
 
 #include "Characters/FirstPersonCharacter.h"
+#include "Engine/DamageEvents.h"
+#include "GameFramework/GameStateBase.h"
+#include "Engine/SkeletalMesh.h"
+#include "Characters/CharacterPreviewPawn.h"
 #include "Players/FirstPersonPlayerController.h"
 
 /*animations*/
@@ -21,6 +25,8 @@
 #include "Components/VitalsComponent.h"
 #include "Components/BehaviorComponent.h"
 #include "Components/SensesComponent.h"
+#include "Components/InventoryCaptureComponent.h"
+#include "Components/RectLightComponent.h"
 
 /*damages*/
 #include "Damage/DamageType_FallDamage.h"
@@ -28,6 +34,7 @@
 /*engine*/
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "Engine/TextureRenderTarget2D.h"
 
 /*equipment*/
 
@@ -44,6 +51,7 @@
 #include "Components/InventoryManagerComponent.h"
 #include "Components/PlayerInventoryManagerComponent.h"
 #include "Inventory/InventoryItem.h"
+#include "Inventory/InventoryLoadout.h"
 #include "Components/InventoryItemComponent.h"
 #include "Components/InventoryAttachmentComponent.h"
 #include "Weapons/Weapon.h"
@@ -61,6 +69,9 @@
 
 /*input*/
 #include "InputAction.h"
+#include "Equipment/Flashlight.h"
+#include "Components/InteractiveComponent.h"
+#include "Components/InventoryAttachmentComponent.h"
 #include "InputMappingContext.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -93,8 +104,8 @@ void AFirstPersonCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-	DOREPLIFETIME(AFirstPersonCharacter, Health);
-	DOREPLIFETIME(AFirstPersonCharacter, ReplicatedDeath);
+	DOREPLIFETIME(AFirstPersonCharacter, CharacterInfo);
+    DOREPLIFETIME(AFirstPersonCharacter, BodyReaction);
 
 	DOREPLIFETIME_CONDITION(AFirstPersonCharacter,bIsProne,COND_SimulatedOnly);
 	DOREPLIFETIME_CONDITION(AFirstPersonCharacter, bIsSlowWalking, COND_SimulatedOnly);
@@ -148,6 +159,9 @@ AFirstPersonCharacter::AFirstPersonCharacter(const FObjectInitializer& ObjectIni
 		InventoryManager->bCheckForManagersInVicinityOnTick = true;
 		InventoryManager->SlotCapacity = 0;
 	}
+
+	InventoryPreviewPawnClass = ACharacterPreviewPawn::StaticClass();
+
 
 	BehaviorComponent = ObjectInitializer.CreateDefaultSubobject<UBehaviorComponent>(this, FName("Behavior Component"));
 	if (BehaviorComponent)
@@ -311,6 +325,9 @@ void AFirstPersonCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
+	InitializeCharacterAppearance();
+	InitializeCharacterInventory();
+
 	/*bind damage to new functions*/
 	OnTakeAnyDamage.AddUniqueDynamic(this, &AFirstPersonCharacter::OnReceiveDamage);
 	OnTakePointDamage.AddUniqueDynamic(this, &AFirstPersonCharacter::OnReceivePointDamage);
@@ -323,9 +340,22 @@ void AFirstPersonCharacter::BeginPlay()
 		InventoryManager->OnInventoryManagerClosed.AddUniqueDynamic(this, &AFirstPersonCharacter::OnInventoryManagerClosed);
 	}
 
+	/*Possession can precede BeginPlay for a placed or newly spawned pawn.*/
+	CreateInventoryPreview();
+
 	if(UAIBehaviorSubsystem* BSS = GetWorld()->GetSubsystem<UAIBehaviorSubsystem>())
 		BSS->RegisterActor(this);
 
+}
+
+void AFirstPersonCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    ReleaseFlashlightInput();
+	if (IsValid(CharacterInfo))
+		CharacterInfo->OnAppearanceChanged.RemoveAll(this);
+
+	DestroyInventoryPreview();
+	Super::EndPlay(EndPlayReason);
 }
 
 void AFirstPersonCharacter::PossessedBy(AController* NewController)
@@ -338,10 +368,14 @@ void AFirstPersonCharacter::PossessedBy(AController* NewController)
 
 	if (GetInventoryManager())
 		GetInventoryManager()->OnOwnerPossessed(NewController);
+
+	CreateInventoryPreview();
 }
 
 void AFirstPersonCharacter::UnPossessed()
 {
+    ReleaseFlashlightInput();
+	DestroyInventoryPreview();
 	Super::UnPossessed();
 
 	if(FirstPersonView)
@@ -357,13 +391,26 @@ void AFirstPersonCharacter::NotifyControllerChanged()
 
 	if (FirstPersonView)
 		FirstPersonView->UpdateFirstPersonVisibility();
+
+	/*Also runs on the owning client when its replicated controller changes.*/
+	DestroyInventoryPreview();
+	CreateInventoryPreview();
+}
+
+void AFirstPersonCharacter::PawnClientRestart()
+{
+	Super::PawnClientRestart();
+	CreateInventoryPreview();
 }
 
 // Called every frame
 void AFirstPersonCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
-
+    TickBodyReaction(DeltaTime);
+	if (bInventoryPreviewVisible && IsValid(InventoryPreviewPawn))
+		InventoryPreviewPawn->SyncEquipmentAttachments(this, InventoryCaptureComponent);
+	UpdateInventoryPreviewCamera(DeltaTime);
 }
 
 // Called to bind functionality to input
@@ -429,6 +476,21 @@ void AFirstPersonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInp
 	Input->BindAction(EndFireAction, ETriggerEvent::Triggered, this, &AFirstPersonCharacter::EndFire);
 
 	/*interactions*/
+    ReleaseFlashlightInput();
+    if (FlashlightToggleKey.IsValid())
+    {
+        FlashlightInputAction = NewObject<UInputAction>(this);
+        FlashlightInputAction->ValueType = EInputActionValueType::Boolean;
+        FlashlightInputMapping = NewObject<UInputMappingContext>(this);
+        FlashlightInputMapping->MapKey(FlashlightInputAction, FlashlightToggleKey);
+        Input->BindAction(FlashlightInputAction, ETriggerEvent::Started, this, &AFirstPersonCharacter::ToggleHeldFlashlight);
+        if (APlayerController* PC = Cast<APlayerController>(GetController()))
+        {
+            FlashlightInputSubsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer());
+            if (FlashlightInputSubsystem.IsValid())
+                FlashlightInputSubsystem->AddMappingContext(FlashlightInputMapping, 0);
+        }
+    }
 	Input->BindAction(BeginInteractionAction, ETriggerEvent::Started, this, &AFirstPersonCharacter::BeginInteraction);
     Input->BindAction(BeginInteractionAction, ETriggerEvent::Completed, this, &AFirstPersonCharacter::EndInteraction);
     Input->BindAction(BeginInteractionAction, ETriggerEvent::Canceled, this, &AFirstPersonCharacter::EndInteraction);
@@ -437,6 +499,69 @@ void AFirstPersonCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInp
 
 	/*inventory*/
 	Input->BindAction(ToggleInventoryAction, ETriggerEvent::Triggered, this, &AFirstPersonCharacter::ToggleInventory);
+}
+
+//================================================
+//============CHARACTER INITIALIZATION============
+//================================================
+
+void AFirstPersonCharacter::AssignCharacterInfo(ACharacterInfo* NewCharacterInfo)
+{
+	ACharacterInfo* PreviousCharacterInfo = CharacterInfo;
+
+	if (!HasAuthority() || !IsValid(NewCharacterInfo) || CharacterInfo == NewCharacterInfo)
+		return;
+
+	CharacterInfo = NewCharacterInfo;
+	OnRep_CharacterInfo(PreviousCharacterInfo);
+	if (HasActorBegunPlay())
+		InitializeCharacterInventory();
+	ForceNetUpdate();
+}
+
+void AFirstPersonCharacter::OnRep_CharacterInfo(ACharacterInfo* PreviousCharacterInfo)
+{
+	if (IsValid(PreviousCharacterInfo))
+		PreviousCharacterInfo->OnAppearanceChanged.RemoveAll(this);
+
+	if (!IsValid(CharacterInfo))
+		return;
+
+	CharacterInfo->OnAppearanceChanged.RemoveAll(this);
+	CharacterInfo->OnAppearanceChanged.AddUObject(this, &AFirstPersonCharacter::InitializeCharacterAppearance);
+	InitializeCharacterAppearance();
+}
+
+void AFirstPersonCharacter::InitializeCharacterAppearance()
+{
+	if (!IsValid(CharacterInfo))
+		return;
+
+	InitializeCharacterMesh();
+}
+
+void AFirstPersonCharacter::InitializeCharacterMesh()
+{
+	if (!GetMesh() || !IsValid(CharacterInfo->BodyMesh))
+		return;
+
+	GetMesh()->SetSkeletalMesh(CharacterInfo->BodyMesh);
+	RefreshInventoryPreview();
+}
+
+void AFirstPersonCharacter::InitializeCharacterInventory()
+{
+	AInventoryLoadout* Loadout = IsValid(CharacterInfo) ? CharacterInfo->Loadout : nullptr;
+
+	if (!HasAuthority() || !InventoryManager || !IsValid(Loadout) || InitializedInventoryCharacterInfo == CharacterInfo)
+		return;
+
+	// An empty generated loadout leaves the pawn's default inventory intact for now.
+	if (Loadout->Items.IsEmpty() && !Loadout->PrimaryWeapon.ItemClass && !Loadout->SecondaryWeapon.ItemClass && !Loadout->AlternativeWeapon.ItemClass)
+		return;
+
+	InitializedInventoryCharacterInfo = CharacterInfo;
+	InventoryManager->SpawnInventoryFromLoadout(Loadout, true);
 }
 
 //================================================
@@ -454,7 +579,7 @@ UFirstPersonViewComponent* AFirstPersonCharacter::GetFirstPersonView()
 
 const float AFirstPersonCharacter::GetHealth() const
 {
-	return Health;
+	return VitalsComponent ? VitalsComponent->GetHealth() : 0.0f;
 }
 
 const float AFirstPersonCharacter::GetBloodLevel() const
@@ -464,48 +589,92 @@ const float AFirstPersonCharacter::GetBloodLevel() const
 
 void AFirstPersonCharacter::SetHealth(float NewHealth)
 {
-	float OriginalHealth = Health;
+    if (VitalsComponent)
+        VitalsComponent->SetHealth(NewHealth);
+}
 
-	Health = NewHealth;
+float AFirstPersonCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+    FCharacterDamageContext Context;
 
-	if (NewHealth < OriginalHealth)
-	{
-		UDamageType* GenericDamageType = NewObject<UDamageType>();
+    if (!HasAuthority() || !CanBeDamaged() || !FMath::IsFinite(DamageAmount) || DamageAmount <= 0.0f)
+        return 0.0f;
+    Context.Damage = DamageAmount;
+    Context.DamageType = DamageEvent.DamageTypeClass ? DamageEvent.DamageTypeClass.Get() : UDamageType::StaticClass();
+    Context.DamageCauser = DamageCauser;
+    Context.Instigator = EventInstigator;
+    if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
+    {
+        const FPointDamageEvent& Point = static_cast<const FPointDamageEvent&>(DamageEvent);
+        Context.bHasHit = true;
+        Context.Hit = Point.HitInfo;
+        Context.TravelDirection = Point.ShotDirection.GetSafeNormal();
+    }
+    else if (DamageEvent.IsOfType(FRadialDamageEvent::ClassID))
+    {
+        const FRadialDamageEvent& Radial = static_cast<const FRadialDamageEvent&>(DamageEvent);
+        double ClosestDistance = DBL_MAX;
+        for (const FHitResult& Hit : Radial.ComponentHits)
+        {
+            const double Distance = FVector::DistSquared(Hit.ImpactPoint, Radial.Origin);
+            if (Distance < ClosestDistance)
+            {
+                ClosestDistance = Distance;
+                Context.Hit = Hit;
+                Context.bHasHit = true;
+            }
+        }
+        Context.TravelDirection = ((Context.bHasHit ? Context.Hit.ImpactPoint : GetActorLocation()) - Radial.Origin).GetSafeNormal();
+    }
+    TGuardValue<FCharacterDamageContext> ContextScope(ActiveDamageContext, Context);
+    return Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+}
 
-		if (FirstPersonView)
-			FirstPersonView->FlashDamageIndicator(UDamageType::StaticClass());
+void AFirstPersonCharacter::HandleVitalsChanged(const FCharacterVitalsState& PreviousState, const FCharacterVitalsState& CurrentState)
+{
+    UDamageType* DamageType = CurrentState.DamageType ? CurrentState.DamageType.GetDefaultObject() : GetMutableDefault<UDamageType>();
+    if (PreviousState.LifeState != CurrentState.LifeState)
+    {
+        if (CurrentState.LifeState != ECharacterLifeState::Alive)
+            LockBodyActions();
+        else
+            RestoreBodyAfterRecovery();
+        if (PendingHitReaction.LifeStateRevision < CurrentState.LifeStateRevision || (PendingHitReaction.LifeStateRevision == CurrentState.LifeStateRevision && CurrentState.LifeState != ECharacterLifeState::Alive))
+            PendingHitReaction = FSelectedCharacterReaction();
+        if (UThirdPersonAnimInstance* Anim = GetThirdPersonAnimBlueprint())
+            Anim->StopHitReaction();
+        if (HasAuthority() && CurrentState.LifeState == ECharacterLifeState::Alive)
+        {
+            SelectedCollapseReaction = FSelectedCharacterReaction();
+            LastHitReactionTime = -DBL_MAX;
+        }
+    }
 
-			if (Health <= 0.0f && !IsPlayerDead())
-			{
 
-				Kill(GenericDamageType, nullptr, nullptr);
-			}
-	}
+    if (CurrentState.Health < PreviousState.Health && IsLocallyControlled() && FirstPersonView)
+        FirstPersonView->FlashDamageIndicator(DamageType->GetClass());
+    if (CurrentState.LifeState == ECharacterLifeState::Dead && PreviousState.LifeState != ECharacterLifeState::Dead)
+    {
+        const FDeathInfo DeathInfo(DamageType, CurrentState.DamageCauser, CurrentState.DamageInstigator);
+
+        OnDeath(DeathInfo, CurrentState.DamageCauser, CurrentState.DamageInstigator);
+    }
 }
 
 void AFirstPersonCharacter::OnReceiveDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType, AController* InstigatedBy, AActor* DamageCauser)
 {
-	/*we don't want to do anything against non-damage*/
-	if (Damage <= 0.0f)
-		return;
+    FCharacterDamageContext Context = ActiveDamageContext;
 
-	/*flash damage indicators*/
-	if (FirstPersonView && DamageType)
-	{
-		FirstPersonView->FlashDamageIndicator(DamageType->GetClass());
-	}
+    Context.Damage = Damage;
+    Context.DamageType = DamageType ? DamageType->GetClass() : UDamageType::StaticClass();
+    Context.DamageCauser = DamageCauser;
+    Context.Instigator = InstigatedBy;
 
-	Health -= Damage;
+    if (BehaviorComponent)
+        BehaviorComponent->RecordDamage(InstigatedBy, DamageCauser, Damage);
 
-
-
-	if (Health <= 0.0f && !IsPlayerDead())
-		Kill(DamageType,DamageCauser,InstigatedBy);
-
-
-	//UE_LOG(LogTemp, Log, TEXT("%s::OnReceiveDamage()"), *GetName());
-	//FString DamageText = FString::Printf(TEXT("OnReceiveDamage(% f)"), Damage);
-	//GEngine->AddOnScreenDebugMessage(626, 1.0f, FColor::Emerald, DamageText);
+    if (VitalsComponent)
+        VitalsComponent->ApplyDamageContext(Context);
 }
 
 void AFirstPersonCharacter::OnReceivePointDamage(AActor* DamagedActor, float Damage, AController* InstigatedBy, FVector HitLocation, UPrimitiveComponent* FHitComponent, FName BoneName, FVector ShotFromDirection, const UDamageType* DamageType, AActor* DamageCauser)
@@ -543,6 +712,121 @@ float AFirstPersonCharacter::CalculateFallDamage(const FHitResult& Hit) const
 UVitalsComponent* AFirstPersonCharacter::GetVitalsComponent()
 {
 	return VitalsComponent;
+}
+
+//=============================
+//==========REACTIONS==========
+//=============================
+void AFirstPersonCharacter::ResolveDamageContext(FCharacterDamageContext& Context) const
+{
+    const UThirdPersonAnimInstance* Config = GetReactionConfiguration();
+
+    if (Config)
+        Config->ResolveDamageContext(Context, GetActorTransform());
+    else
+        GetDefault<UThirdPersonAnimInstance>()->ResolveDamageContext(Context, GetActorTransform());
+}
+
+void AFirstPersonCharacter::HandleDamageReaction(const FCharacterDamageContext& Context)
+{
+    const UThirdPersonAnimInstance* Config = GetReactionConfiguration();
+    const USkeleton* Skeleton = GetMesh() && GetMesh()->GetSkeletalMeshAsset() ? GetMesh()->GetSkeletalMeshAsset()->GetSkeleton() : nullptr;
+    FSelectedCharacterReaction Selection;
+    FRandomStream Random(FMath::Rand());
+    double Now = GetReactionServerTime();
+    ECharacterReactionKind Kind;
+
+    if (!HasAuthority() || !VitalsComponent)
+        return;
+    Kind = VitalsComponent->IsDead() ? ECharacterReactionKind::Death : (VitalsComponent->IsIncapacitated() ? ECharacterReactionKind::Incapacitation : ECharacterReactionKind::Hit);
+    if (Kind == ECharacterReactionKind::Hit && (!Config || Now - LastHitReactionTime < FMath::Max(0.0f, Config->MinimumHitReactionInterval)))
+        return;
+    Selection.Kind = Kind;
+    Selection.DamageContext = Context;
+    if (Config)
+        Config->SelectReaction(Context, Kind, Skeleton, Random, Selection);
+    Selection.Sequence = ++NextReactionSequence;
+    Selection.LifeStateRevision = VitalsComponent->GetLifeStateRevision();
+    Selection.ServerStartTime = Now;
+    if (Kind == ECharacterReactionKind::Hit)
+    {
+        if (!Selection.Montage)
+            return;
+        LastHitReactionTime = Now;
+        MulticastHitReaction(Selection);
+    }
+    else
+    {
+        StartBodyReaction(Selection);
+    }
+}
+
+void AFirstPersonCharacter::TryPlayPendingHitReaction()
+{
+    UThirdPersonAnimInstance* Anim = GetThirdPersonAnimBlueprint();
+    const int32 Revision = VitalsComponent ? VitalsComponent->GetLifeStateRevision() : 0;
+    const double Elapsed = GetReactionServerTime() - PendingHitReaction.ServerStartTime;
+
+    if (!PendingHitReaction.Montage || !VitalsComponent || BodyReaction.Phase != ECharacterBodyPhase::Active)
+        return;
+    if (Revision > PendingHitReaction.LifeStateRevision || Elapsed * PendingHitReaction.PlayRate * PendingHitReaction.Montage->RateScale >= PendingHitReaction.Montage->GetPlayLength())
+    {
+        PendingHitReaction = FSelectedCharacterReaction();
+        return;
+    }
+    // Wait for the matching life-state update if the RPC arrived before component replication.
+    if (Revision < PendingHitReaction.LifeStateRevision || !Anim)
+        return;
+    if (VitalsComponent->GetLifeState() == ECharacterLifeState::Alive)
+        Anim->PlayHitReaction(PendingHitReaction, FMath::Max(0.0, Elapsed));
+    PendingHitReaction = FSelectedCharacterReaction();
+}
+
+FSelectedCharacterReaction AFirstPersonCharacter::GetSelectedCollapseReaction() const
+{
+    return BodyReaction.Selection;
+}
+
+const UThirdPersonAnimInstance* AFirstPersonCharacter::GetReactionConfiguration() const
+{
+    UClass* AnimClass = GetMesh() ? GetMesh()->GetAnimClass() : nullptr;
+    return AnimClass ? Cast<UThirdPersonAnimInstance>(AnimClass->GetDefaultObject()) : nullptr;
+}
+
+double AFirstPersonCharacter::GetReactionServerTime() const
+{
+    const AGameStateBase* State = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+    return State ? State->GetServerWorldTimeSeconds() : (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0);
+}
+
+void AFirstPersonCharacter::MulticastHitReaction_Implementation(const FSelectedCharacterReaction& Reaction)
+{
+    if (Reaction.Sequence <= LastReceivedHitSequence)
+        return;
+    LastReceivedHitSequence = Reaction.Sequence;
+    if (VitalsComponent && (Reaction.LifeStateRevision < VitalsComponent->GetLifeStateRevision() || (Reaction.LifeStateRevision == VitalsComponent->GetLifeStateRevision() && VitalsComponent->GetLifeState() != ECharacterLifeState::Alive)))
+        return;
+    OnReactionSelected.Broadcast(Reaction);
+    if (GetNetMode() == NM_DedicatedServer)
+        return;
+    PendingHitReaction = Reaction;
+    TryPlayPendingHitReaction();
+}
+
+void AFirstPersonCharacter::ServerBeginFire_Implementation()
+{
+    BeginFire();
+}
+
+void AFirstPersonCharacter::ServerEndFire_Implementation()
+{
+    EndFire();
+}
+
+void AFirstPersonCharacter::OnRep_CollapseReaction()
+{
+    if (SelectedCollapseReaction.Sequence > 0)
+        OnReactionSelected.Broadcast(SelectedCollapseReaction);
 }
 
 //================================================
@@ -602,25 +886,16 @@ const float AFirstPersonCharacter::GetTemperature() const
 
 bool AFirstPersonCharacter::IsPlayerDead()
 {
-	return bDead;
+	return VitalsComponent && VitalsComponent->IsDead();
 }
 
 void AFirstPersonCharacter::Kill(const UDamageType* DamageType, AActor* DamageCauser, AController* DamageInstigator)
 {
-	/*flag as dead*/
-	bDead = true;
-
-	/*generate the death info that gets sent to clients that can then be used to replicate the death on their end*/
-	UDamageType* Damage = const_cast<UDamageType*>(DamageType);
-
-	ReplicatedDeath = FDeathInfo(Damage,DamageInstigator,DamageInstigator); //this is a replicated variable that triggers Client logic
-
-
-	/*call event to handle death animations and ragdolling*/
-	OnDeath(ReplicatedDeath, DamageCauser, DamageInstigator);
+    if (VitalsComponent)
+        VitalsComponent->Kill(DamageType, DamageCauser, DamageInstigator);
 }
 
-/* OnDeath() - Called by the Server Directly, or on a Client upon receiving the replicated variable DeathInfo (OnRep_OnReceiveDeathInfo)
+/* OnDeath() - Called once when Vitals transitions to Dead locally or through replication.
 * this is the safe version of "Kill" where we can modify what happens to a character upon death
 *
 *
@@ -628,29 +903,10 @@ void AFirstPersonCharacter::Kill(const UDamageType* DamageType, AActor* DamageCa
 void AFirstPersonCharacter::OnDeath(const FDeathInfo DeathInfo, AActor* DamageCauser, AController* DamageInstigator)
 {
 
-	/*prevent player from moving any further*/
-	DisableInput(GetController<AFirstPersonPlayerController>());
-
-	if (GetFirstPersonView())
-	{
-		/*attach camera to head to follow animation*/
-		GetFirstPersonView()->AttachCameraToHead();
-		/*hide first person arms*/
-		GetFirstPersonView()->GetArmsMeshComponent()->SetVisibility(false);
-	}
-
-	/*enable visiblity of mesh*/
-	if (GetMesh())
-	{
-		GetMesh()->SetOwnerNoSee(false);
-	}
-
-	///*notify 3rd person animation instance*/
-	//if (UThirdPersonAnimInstance* AnimInstance = GetThirdPersonAnimBlueprint())
-	//	AnimInstance->OnDeath(DeathInfo);
+    LockBodyActions();
 
 	/*if this was a player-controlled pawn - notify Character so it can provide an event*/
-	if (IsPlayerControlled())
+	if (IsPlayerControlled() && GetGameInstance())
 		GetGameInstance()->GetSubsystem<UCharacterSubsystem>()->OnNotifiedOfPlayerDeath(GetFirstPersonController(), this, DamageCauser, DamageInstigator,DeathInfo.DamageType);
 
 	//if (GetFirstPersonController() && GetNetMode() < NM_Client)
@@ -660,40 +916,15 @@ void AFirstPersonCharacter::OnDeath(const FDeathInfo DeathInfo, AActor* DamageCa
 	BP_OnDeath(DeathInfo, DamageCauser,DamageInstigator);
 }
 
-/*OnRep_ReceivedDeathInfo() - This function is called whenever a Client receives Networked Death information in order to simulate how this character died*/
-void AFirstPersonCharacter::OnRep_ReceivedDeathInfo()
-{
-	/*flag that this character is dead*/
-	bDead = true;
-
-	/*take the replicated variable and pass it to our OnDeath() function to be simulated on the client's end*/
-	OnDeath(ReplicatedDeath,ReplicatedDeath.DamageCauser,ReplicatedDeath.DamageInstigator);
-}
-
 void AFirstPersonCharacter::Ragdoll()
 {
-	/*bails out of the function if no character mesh exists - to avoid confusion*/
-	if (!GetMesh())
-		return;
-
-	if (GetMesh())
-	{
-		GetMesh()->SetCollisionProfileName(TEXT("Ragdoll"));
-		GetMesh()->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
-		GetMesh()->SetSimulatePhysics(true);
-		GetMesh()->SetAllBodiesSimulatePhysics(true);
-		GetMesh()->WakeAllRigidBodies();
-	}
-
-	if (GetCharacterMovement())
-	{
-		GetCharacterMovement()->StopMovementImmediately();
-		GetCharacterMovement()->DisableMovement();
-		GetCharacterMovement()->SetComponentTickEnabled(false);
-	}
-
-	DisableCapsuleCollision();
-
+    if (HasAuthority() && VitalsComponent && VitalsComponent->GetLifeState() != ECharacterLifeState::Alive)
+    {
+        BodyReaction.Phase = ECharacterBodyPhase::Ragdoll;
+        BodyReaction.PhaseStartTime = GetReactionServerTime();
+        OnRep_BodyReaction();
+        ForceNetUpdate();
+    }
 }
 
 void AFirstPersonCharacter::EnableCapsuleCollision()
@@ -759,6 +990,215 @@ float AFirstPersonCharacter::GetMaxEncumbrance()
 	return MaxEncumbrance;
 }
 
+void AFirstPersonCharacter::CreateInventoryPreview()
+{
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	FActorSpawnParameters SpawnParameters;
+
+	if (!HasActorBegunPlay() || GetNetMode() == NM_DedicatedServer || !PlayerController || !PlayerController->IsLocalPlayerController() || IsValid(InventoryPreviewPawn) || !InventoryPreviewPawnClass || !GetMesh())
+		return;
+
+	SpawnParameters.Owner = this;
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	SpawnParameters.bDeferConstruction = true;
+	SpawnParameters.ObjectFlags |= RF_Transient;
+	InventoryPreviewPawn = GetWorld()->SpawnActor<ACharacterPreviewPawn>(InventoryPreviewPawnClass, GetActorTransform(), SpawnParameters);
+	if (!IsValid(InventoryPreviewPawn))
+		return;
+
+	InventoryPreviewPawn->SetReplicates(false);
+	InventoryPreviewPawn->SetActorEnableCollision(false);
+	InventoryPreviewPawn->SetActorHiddenInGame(true);
+	InventoryPreviewPawn->FinishSpawning(GetActorTransform());
+	if (!IsValid(InventoryPreviewPawn) || !IsValid(InventoryPreviewPawn->Mesh))
+	{
+		DestroyInventoryPreview();
+		return;
+	}
+
+	InventoryPreviewPawn->SetReplicates(false);
+	InventoryPreviewPawn->SetActorEnableCollision(false);
+	InventoryPreviewPawn->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::KeepRelativeTransform);
+	InventoryPreviewMesh = InventoryPreviewPawn->Mesh;
+	InventoryPreviewMesh->SetSimulatePhysics(false);
+	InventoryPreviewMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	InventoryPreviewMesh->SetGenerateOverlapEvents(false);
+	InventoryPreviewMesh->SetOwnerNoSee(false);
+	InventoryPreviewMesh->SetOnlyOwnerSee(true);
+	InventoryPreviewMesh->SetVisibleInSceneCaptureOnly(true);
+	InventoryPreviewMesh->SetCastShadow(false);
+	InventoryPreviewMesh->SetLightingChannels(false, false, true);
+	InventoryPreviewMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+
+	/*Owned by the player character for owner-only rendering, attached to the preview for positioning.*/
+	InventoryCaptureComponent = NewObject<UInventoryCaptureComponent>(this, NAME_None, RF_Transient);
+	InventoryCaptureComponent->SetupAttachment(InventoryPreviewMesh);
+	InventoryCaptureComponent->SetRelativeTransform(InventoryPreviewCameraTransform);
+	InventoryCaptureComponent->FOVAngle = InventoryPreviewCameraFOV;
+	InventoryCaptureComponent->TextureTarget = InventoryPreviewRenderTarget;
+	InventoryCaptureComponent->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
+	InventoryCaptureComponent->bCaptureEveryFrame = false;
+	InventoryCaptureComponent->bCaptureOnMovement = false;
+	InventoryCaptureComponent->ShowOnlyComponent(InventoryPreviewMesh);
+	InventoryCaptureComponent->RegisterComponent();
+
+	InventoryPreviewLight = NewObject<URectLightComponent>(this, NAME_None, RF_Transient);
+	InventoryPreviewLight->SetupAttachment(InventoryCaptureComponent);
+	InventoryPreviewLight->SetRelativeTransform(InventoryPreviewLightTransform);
+	InventoryPreviewLight->SetMobility(EComponentMobility::Movable);
+	InventoryPreviewLight->SetIntensityUnits(ELightUnits::Unitless);
+	InventoryPreviewLight->SetIntensity(2500.0f);
+	InventoryPreviewLight->SetAttenuationRadius(300.0f);
+	InventoryPreviewLight->SetSourceWidth(64.0f);
+	InventoryPreviewLight->SetSourceHeight(120.0f);
+	InventoryPreviewLight->SetBarnDoorAngle(32.4f);
+	InventoryPreviewLight->SetBarnDoorLength(20.0f);
+	InventoryPreviewLight->SetCastShadows(false);
+	InventoryPreviewLight->SetLightingChannels(false, false, true);
+	InventoryPreviewLight->SetVisibility(false);
+	InventoryPreviewLight->RegisterComponent();
+
+	RefreshInventoryPreview();
+	HideInventoryPreview();
+	if (InventoryManager && InventoryManager->IsInventoryWidgetOpen())
+		ShowInventoryPreview();
+}
+
+void AFirstPersonCharacter::DestroyInventoryPreview()
+{
+	HideInventoryPreview();
+	if (InventoryCaptureComponent && InventoryPreviewMesh)
+		InventoryCaptureComponent->RemoveShowOnlyComponent(InventoryPreviewMesh);
+
+	if (IsValid(InventoryPreviewLight))
+		InventoryPreviewLight->DestroyComponent();
+
+	if (IsValid(InventoryCaptureComponent))
+		InventoryCaptureComponent->DestroyComponent();
+
+	if (IsValid(InventoryPreviewPawn))
+		InventoryPreviewPawn->Destroy();
+
+	InventoryPreviewLight = nullptr;
+	InventoryCaptureComponent = nullptr;
+	InventoryPreviewMesh = nullptr;
+	InventoryPreviewPawn = nullptr;
+}
+
+void AFirstPersonCharacter::RefreshInventoryPreview()
+{
+	USkeletalMeshComponent* SourceMesh = GetMesh();
+
+	if (!IsValid(InventoryPreviewPawn) || !IsValid(InventoryPreviewMesh) || !SourceMesh)
+		return;
+
+	InventoryPreviewPawn->SetActorRelativeTransform(SourceMesh->GetRelativeTransform() * InventoryPreviewTransform);
+	InventoryPreviewMesh->SetSkeletalMesh(SourceMesh->GetSkeletalMeshAsset());
+	InventoryPreviewMesh->EmptyOverrideMaterials();
+	for (int32 MaterialIndex = 0; MaterialIndex < SourceMesh->GetNumMaterials(); ++MaterialIndex)
+		InventoryPreviewMesh->SetMaterial(MaterialIndex, SourceMesh->GetMaterial(MaterialIndex));
+	InventoryPreviewPawn->SyncEquipmentAttachments(this, InventoryCaptureComponent);
+
+	if (IsValid(InventoryPreviewLight))
+	{
+		const FBoxSphereBounds PreviewBounds = InventoryPreviewMesh->CalcBounds(InventoryPreviewMesh->GetComponentTransform());
+		const FVector LightToPreview = PreviewBounds.Origin - InventoryPreviewLight->GetComponentLocation();
+		const float RequiredLightRadius = LightToPreview.Size() + PreviewBounds.SphereRadius;
+
+		/*Cover the preview at the configured camera distance without overriding the relative light transform.*/
+		InventoryPreviewLight->SetAttenuationRadius(FMath::Max(300.0f, RequiredLightRadius * 1.5f));
+	}
+}
+
+void AFirstPersonCharacter::ShowInventoryPreview()
+{
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+
+	if (!PlayerController || !PlayerController->IsLocalPlayerController() || !IsValid(InventoryPreviewPawn) || !IsValid(InventoryPreviewMesh))
+		return;
+
+	RefreshInventoryPreview();
+	bInventoryPreviewVisible = true;
+	UpdateInventoryPreviewCamera(0.0f);
+	InventoryPreviewPawn->SetActorHiddenInGame(false);
+	InventoryPreviewMesh->SetVisibility(true);
+	InventoryPreviewMesh->SetComponentTickEnabled(true);
+	if (InventoryPreviewLight)
+		InventoryPreviewLight->SetVisibility(true);
+
+	if (InventoryCaptureComponent)
+	{
+		InventoryCaptureComponent->bCaptureEveryFrame = true;
+		InventoryCaptureComponent->SetComponentTickEnabled(true);
+	}
+}
+
+void AFirstPersonCharacter::HideInventoryPreview()
+{
+	bInventoryPreviewVisible = false;
+	if (IsValid(InventoryPreviewPawn))
+		InventoryPreviewPawn->ClearEquipmentAttachments(InventoryCaptureComponent);
+	InventoryPreviewTargetZoom = InventoryPreviewZoom;
+	if (InventoryCaptureComponent)
+	{
+		InventoryCaptureComponent->bCaptureEveryFrame = false;
+		InventoryCaptureComponent->bCaptureOnMovement = false;
+		InventoryCaptureComponent->SetComponentTickEnabled(false);
+	}
+
+	if (IsValid(InventoryPreviewPawn))
+		InventoryPreviewPawn->SetActorHiddenInGame(true);
+
+	if (IsValid(InventoryPreviewMesh))
+		InventoryPreviewMesh->SetComponentTickEnabled(false);
+
+	if (IsValid(InventoryPreviewLight))
+		InventoryPreviewLight->SetVisibility(false);
+}
+
+void AFirstPersonCharacter::RotateInventoryPreview(float DeltaDegrees)
+{
+	if (!bInventoryPreviewVisible || !FMath::IsFinite(DeltaDegrees))
+		return;
+
+	InventoryPreviewYaw = FMath::UnwindDegrees(InventoryPreviewYaw + DeltaDegrees);
+	UpdateInventoryPreviewCamera(0.0f);
+}
+
+void AFirstPersonCharacter::ZoomInventoryPreview(float WheelDelta)
+{
+	if (!bInventoryPreviewVisible || !FMath::IsFinite(WheelDelta))
+		return;
+
+	InventoryPreviewTargetZoom = FMath::Clamp(InventoryPreviewTargetZoom + WheelDelta * InventoryPreviewZoomStep, 0.0f, 1.0f);
+}
+
+void AFirstPersonCharacter::UpdateInventoryPreviewCamera(float DeltaTime)
+{
+	if (!bInventoryPreviewVisible || !IsValid(InventoryCaptureComponent) || !IsValid(InventoryPreviewMesh))
+		return;
+
+	const FVector BasePosition = InventoryPreviewCameraTransform.GetLocation();
+	const FVector BaseForward = InventoryPreviewCameraTransform.GetRotation().GetForwardVector();
+	const float BaseDistance = FMath::Max(1.0f, BasePosition.Size2D() / FMath::Max(BaseForward.Size2D(), 0.01f));
+	const FVector BaseFocus = BasePosition + BaseForward * BaseDistance;
+	const FBoxSphereBounds LocalBounds = InventoryPreviewMesh->CalcBounds(FTransform::Identity);
+	FVector FaceFocus = LocalBounds.Origin + FVector(0.0f, 0.0f, LocalBounds.BoxExtent.Z * 0.85f);
+	FVector Focus;
+	FVector CameraOffset;
+	float Distance;
+
+	if (InventoryPreviewMesh->DoesSocketExist(InventoryPreviewHeadSocket))
+		FaceFocus = InventoryPreviewMesh->GetSocketTransform(InventoryPreviewHeadSocket, RTS_Component).GetLocation();
+
+	FaceFocus += InventoryPreviewFaceOffset;
+	InventoryPreviewZoom = FMath::FInterpTo(InventoryPreviewZoom, InventoryPreviewTargetZoom, DeltaTime, InventoryPreviewZoomSpeed);
+	Focus = FMath::Lerp(BaseFocus, FaceFocus, InventoryPreviewZoom);
+	Distance = FMath::Lerp(BaseDistance, FMath::Clamp(InventoryPreviewCloseDistance, 30.0f, FMath::Max(30.0f, BaseDistance)), InventoryPreviewZoom);
+	CameraOffset = (-BaseForward * Distance).RotateAngleAxis(InventoryPreviewYaw, FVector::UpVector);
+	InventoryCaptureComponent->SetRelativeLocationAndRotation(Focus + CameraOffset, (-CameraOffset).Rotation());
+}
+
 //================================================
 //===================EQUIPMENT====================
 //================================================
@@ -775,6 +1215,7 @@ UInventoryAttachmentComponent* AFirstPersonCharacter::GetEquipmentSlotByID(FName
 
 void AFirstPersonCharacter::OnInventoryManagerOpened()
 {
+	ShowInventoryPreview();
 	/*hide the player hud*/
 	if (FirstPersonView)
 		FirstPersonView->HidePlayerHUD();
@@ -783,6 +1224,8 @@ void AFirstPersonCharacter::OnInventoryManagerOpened()
 
 void AFirstPersonCharacter::OnInventoryManagerClosed()
 {
+	HideInventoryPreview();
+
 	if (FirstPersonView)
 		FirstPersonView->ShowPlayerHUD();
 }
@@ -793,12 +1236,18 @@ void AFirstPersonCharacter::OnInventoryManagerClosed()
 
 void AFirstPersonCharacter::BeginInteraction()
 {
-    if (GetInteractionsManager()) GetInteractionsManager()->BeginInteractionPress();
+    if (!CanMove())
+        return;
+    bInteractionPressUsedForFlashlight = TryToggleHeldFlashlight(true);
+    if (!bInteractionPressUsedForFlashlight && GetInteractionsManager())
+        GetInteractionsManager()->BeginInteractionPress();
 }
 
 void AFirstPersonCharacter::EndInteraction()
 {
-    if (GetInteractionsManager()) GetInteractionsManager()->EndInteractionPress();
+    if (!bInteractionPressUsedForFlashlight && GetInteractionsManager())
+        GetInteractionsManager()->EndInteractionPress();
+    bInteractionPressUsedForFlashlight = false;
 }
 
 void AFirstPersonCharacter::CycleInteractiveActions(const FInputActionValue& Value)
@@ -812,6 +1261,51 @@ void AFirstPersonCharacter::CycleInteractiveActions(const FInputActionValue& Val
 		GetInteractionsManager()->PreviousPendingAction();
 	else
 		GetInteractionsManager()->NextPendingAction();
+}
+
+void AFirstPersonCharacter::ToggleHeldFlashlight()
+{
+    TryToggleHeldFlashlight(false);
+}
+
+AFlashlight* AFirstPersonCharacter::GetHeldFlashlight() const
+{
+    if (!InventoryManager)
+        return nullptr;
+    for (EInventoryEquipmentSlotKind Kind : {EInventoryEquipmentSlotKind::MainHand, EInventoryEquipmentSlotKind::OffHand})
+        for (UInventoryAttachmentComponent* Slot : InventoryManager->GetEquipmentSlots())
+            if (IsValid(Slot) && Slot->Config.SlotKind == Kind)
+                if (AFlashlight* Flashlight = Cast<AFlashlight>(Slot->GetAttachedItem()))
+                    if (Flashlight->GetHoldingCharacter() == this)
+                        return Flashlight;
+    return nullptr;
+}
+
+bool AFirstPersonCharacter::TryToggleHeldFlashlight(bool bRequireNoFocus)
+{
+    AFlashlight* Flashlight = GetHeldFlashlight();
+
+    if (!CanMove() || !Flashlight || (bRequireNoFocus && GetInteractionsManager() && IsValid(GetInteractionsManager()->GetFocusedInteractive())))
+        return false;
+    if (HasAuthority())
+        return Flashlight->ToggleFlashlight(this);
+    if (!IsLocallyControlled())
+        return false;
+    ServerToggleHeldFlashlight(Flashlight, bRequireNoFocus);
+    return true;
+}
+
+void AFirstPersonCharacter::ServerToggleHeldFlashlight_Implementation(AFlashlight* ExpectedFlashlight, bool bRequireNoFocus)
+{
+    if (IsValid(ExpectedFlashlight) && ExpectedFlashlight == GetHeldFlashlight())
+        TryToggleHeldFlashlight(bRequireNoFocus);
+}
+
+void AFirstPersonCharacter::ReleaseFlashlightInput()
+{
+    if (FlashlightInputSubsystem.IsValid() && FlashlightInputMapping)
+        FlashlightInputSubsystem->RemoveMappingContext(FlashlightInputMapping);
+    FlashlightInputSubsystem.Reset();
 }
 
 //================================================
@@ -845,20 +1339,34 @@ void AFirstPersonCharacter::PerformAttacK(UAttackAsset* Attack)
 
 void AFirstPersonCharacter::BeginFire()
 {
-	if (InventoryManager)
-	{
-		if (AFirearm* Firearm = Cast<AFirearm>(InventoryManager->GetEquippedItem()))
-			Firearm->BeginFire();
-	}
+    if (!CanMove())
+        return;
+    if (!HasAuthority())
+    {
+        if (IsLocallyControlled())
+            ServerBeginFire();
+        return;
+    }
+    if (InventoryManager)
+    {
+        if (AFirearm* Firearm = Cast<AFirearm>(InventoryManager->GetEquippedItem()))
+            Firearm->BeginFire();
+    }
 }
 
 void AFirstPersonCharacter::EndFire()
 {
-	if (InventoryManager)
-	{
-		if (AFirearm* Firearm = Cast<AFirearm>(InventoryManager->GetEquippedItem()))
-			Firearm->EndFire();
-	}
+    if (!HasAuthority())
+    {
+        if (IsLocallyControlled())
+            ServerEndFire();
+        return;
+    }
+    if (InventoryManager)
+    {
+        if (AFirearm* Firearm = Cast<AFirearm>(InventoryManager->GetEquippedItem()))
+            Firearm->EndFire();
+    }
 }
 
 bool AFirstPersonCharacter::HasWeaponEquipped()
@@ -1056,7 +1564,7 @@ void AFirstPersonCharacter::OnRep_IsProne()
 
 bool AFirstPersonCharacter::CanMove()
 {
-	if (bDead)
+	if (BodyReaction.Phase != ECharacterBodyPhase::Active || (VitalsComponent && VitalsComponent->GetLifeState() != ECharacterLifeState::Alive))
 		return false;
 
 
@@ -1234,7 +1742,7 @@ void AFirstPersonCharacter::ZoomVisionOut()
 
 bool AFirstPersonCharacter::CanMoveCamera()
 {
-	if (bDead)
+	if (BodyReaction.Phase != ECharacterBodyPhase::Active || (VitalsComponent && VitalsComponent->GetLifeState() != ECharacterLifeState::Alive))
 		return false;
 
 	return true;

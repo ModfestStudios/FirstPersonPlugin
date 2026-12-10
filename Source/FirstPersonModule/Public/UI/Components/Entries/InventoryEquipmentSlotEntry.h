@@ -34,6 +34,8 @@ public:
 
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Equipment Slot")
 		virtual bool IsItemEquipped();
+	UFUNCTION(BlueprintPure, Category = "Equipment Slot")
+		bool IsSelectedEquipmentSlot() const;
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Equipment Slot")
 		class UInventoryAttachmentComponent* GetEquipmentSlot();
 
@@ -43,9 +45,14 @@ public:
 
 
 	virtual void NativeOnInitialized() override;
+	virtual void NativeConstruct() override;
 
 	/*drag and drop functionality*/
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+    UFUNCTION()
+    void SelectEquipmentOnClick();
+	virtual void NativeOnDragDetected(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent, UDragDropOperation*& OutOperation) override;
+	virtual bool NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
 	virtual void NativeOnDragEnter(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
 	virtual void NativeOnDragLeave(const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
 
@@ -54,4 +61,17 @@ public:
 	/*selection state*/
 	virtual void NativeOnItemSelectionChanged(bool bIsSelected) override;
 
+
+public:
+    // Drag utilities delegate to the shared subsystem; no widget-owned drag state.
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggingInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class AInventoryItem* GetDraggedInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class UDragDropOperation* GetInventoryDragOperation() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithInventory(class UInventoryManagerComponent* Inventory) const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithSelectedInventory() const;
 };

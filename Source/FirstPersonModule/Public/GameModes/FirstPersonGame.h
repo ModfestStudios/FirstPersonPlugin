@@ -7,6 +7,22 @@
 #include "Engine/Level.h"
 #include "FirstPersonGame.generated.h"
 
+UENUM(BlueprintType)
+enum class ECharacterCreationType : uint8
+{
+	// Spawns the default pawn without applying a character creation method.
+	DefaultPawn UMETA(DisplayName = "Default Pawn"),
+
+	// Loads a previously created character, including customization, inventory, and saved state.
+	PersistentCharacters UMETA(DisplayName = "Persistent Characters"),
+
+	// Creates or selects a character from a roster supplied for this GameMode.
+	RosterCharacters UMETA(DisplayName = "Character Roster"),
+
+	// Generates a new character using configurable gender, vitals, loadout, and item options.
+	RandomCharacters UMETA(DisplayName = "Random Characters")
+};
+
 /**
  * 
  */
@@ -58,6 +74,28 @@ public:
 		TArray<class AActor*> SpectatorSpawnLocations;
 	
 
+	//******************************************
+	//************CHARACTER SPAWNING************
+	//******************************************
+
+public:
+	/**/
+	UPROPERTY(EditAnywhere, Category = "Characters|Creation")
+		ECharacterCreationType CharacterCreationType = ECharacterCreationType::DefaultPawn;
+
+
+	UPROPERTY(EditAnywhere, Category = "Characters|Creation", meta = (EditCondition = "CharacterCreationType==ECharacterCreationType::RandomCharacters", EditConditionHides))
+		bool bRandomizeCharactersOnRespawn = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Characters|Creation", meta = (EditCondition = "CharacterCreationType==ECharacterCreationType::RandomCharacters", EditConditionHides))
+		TObjectPtr<class UCharacterSpawnProfile> RandomCharacterProfile;
+
+
+
+
+
+
+protected:
 	/*when enabled - character death is logged and saved*/
 	UPROPERTY(EditDefaultsOnly, Category = "Characters|Spawning")
 		bool bPermanentDeath = false;
@@ -136,6 +174,7 @@ protected:
 	
 	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
 	virtual void RestartPlayer(AController* NewPlayer) override;
+	virtual APawn* SpawnDefaultPawnAtTransform_Implementation(AController* NewPlayer, const FTransform& SpawnTransform) override;
 
 
 public:

@@ -34,6 +34,9 @@ protected:
 
 
 	virtual void NativeConstruct() override;
+public:
+	virtual bool NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
+protected:
 
 	UFUNCTION(BlueprintCallable, Category = "Inventory Items")
 		virtual void SetInventoryManagerComponent(class UInventoryManagerComponent* NewInventoryManager, bool bSetListVicinityItems = false);
@@ -48,4 +51,23 @@ protected:
 		const TArray<class UInventoryItemSlot*> GetInventorySlotsOfSize(EItemSize Size) const;
 
 
+
+public:
+    // Drag utilities delegate to the shared subsystem; no widget-owned drag state.
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggingInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class AInventoryItem* GetDraggedInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class UDragDropOperation* GetInventoryDragOperation() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithInventory(class UInventoryManagerComponent* Inventory) const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithSelectedInventory() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithDisplayedInventory() const;
+
+    // Exact size match; combine with displayed-inventory compatibility for group feedback.
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemSize(EItemSize Size) const;
 };

@@ -5,15 +5,22 @@
 #include "Characters/CharacterList.h"
 #include "Characters/FirstPersonCharacter.h"
 #include "Characters/CharacterNameAsset.h"
+#include "Characters/CharacterSpawnProfile.h"
+#include "Inventory/InventoryLoadout.h"
+#include "Engine/World.h"
 #include "Players/FirstPersonPlayerController.h"
 #include "Players/FirstPersonPlayerState.h"
 #include "GameModes/FirstPersonGame.h"
 #include "GameModes/FirstPersonGameState.h"
+#include "Misc/Guid.h"
 
 void UCharacterSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	/*initialize the default Character Names asset*/
 	static const FString NameAssetPath = TEXT("/FirstPersonModule/Blueprints/DataAssets/CharacterNames.CharacterNames");
+
+	// Use a fresh seed for each PIE/game instance without relying on the global RNG.
+	CharacterSpawnRandomStream.Initialize(static_cast<int32>(GetTypeHash(FGuid::NewGuid())));
 	CharacterNames = Cast<UCharacterNameAsset>(StaticLoadObject(UCharacterNameAsset::StaticClass(), nullptr, *NameAssetPath));	
 	
 	Super::Initialize(Collection);
@@ -145,6 +152,80 @@ ACharacterInfo* UCharacterSubsystem::CreateCharacterInfoFromAsset(UCharacterAsse
 ACharacterInfo* UCharacterSubsystem::GetHoveredCharacter()
 {
 	return HoveredCharacter;
+}
+
+
+AFirstPersonCharacter* UCharacterSubsystem::SpawnRandomCharacter(TSubclassOf<APawn> PawnClass, UCharacterSpawnProfile* Profile, const FTransform& SpawnTransform, AController* Controller, ACharacterInfo* ExistingCharacterInfo)
+{
+	UWorld* World = GetWorld();
+	AFirstPersonGame* GameMode = World ? World->GetAuthGameMode<AFirstPersonGame>() : nullptr;
+	FActorSpawnParameters PawnSpawnParams;
+	FActorSpawnParameters InfoSpawnParams;
+	AFirstPersonCharacter* Character = nullptr;
+	ACharacterInfo* CharacterInfo = IsValid(ExistingCharacterInfo) ? ExistingCharacterInfo : nullptr;
+	TArray<USkeletalMesh*> BodyOptions;
+
+	if (!GameMode || !IsValid(Controller) || !PawnClass || !PawnClass->IsChildOf(AFirstPersonCharacter::StaticClass()) || !IsValid(Profile))
+		return nullptr;
+
+	PawnSpawnParams.Owner = Controller;
+	PawnSpawnParams.Instigator = GameMode->GetInstigator();
+	PawnSpawnParams.ObjectFlags |= RF_Transient;
+	PawnSpawnParams.bDeferConstruction = true;
+	Character = World->SpawnActor<AFirstPersonCharacter>(PawnClass, SpawnTransform, PawnSpawnParams);
+	if (!Character)
+		return nullptr;
+
+	if (!CharacterInfo)
+	{
+		const TArray<USkeletalMesh*>* GenderBodies = nullptr;
+
+		InfoSpawnParams.Owner = GameMode->bRandomizeCharactersOnRespawn ? static_cast<AActor*>(Character) : Controller;
+		InfoSpawnParams.ObjectFlags |= RF_Transient;
+		InfoSpawnParams.bDeferConstruction = true;
+		CharacterInfo = World->SpawnActor<ACharacterInfo>(GameMode->CharacterInfoClass ? GameMode->CharacterInfoClass.Get() : ACharacterInfo::StaticClass(), FTransform::Identity, InfoSpawnParams);
+		if (!CharacterInfo)
+		{
+			Character->Destroy();
+			return nullptr;
+		}
+
+		if (Profile->bRandomizeGender)
+			CharacterInfo->Gender = CharacterSpawnRandomStream.RandRange(0, 1) == 1 ? ECharacterGender::Female : ECharacterGender::Male;
+
+		GenderBodies = CharacterInfo->Gender == ECharacterGender::Female ? &Profile->FemaleBodies : &Profile->MaleBodies;
+
+		for (USkeletalMesh* Body : *GenderBodies)
+		{
+			if (IsValid(Body))
+				BodyOptions.Add(Body);
+		}
+
+		if (!BodyOptions.IsEmpty())
+			CharacterInfo->BodyMesh = BodyOptions[CharacterSpawnRandomStream.RandRange(0, BodyOptions.Num() - 1)];
+
+		// Choose gender before BeginPlay generates the gender-dependent name.
+		CharacterInfo->FinishSpawning(FTransform::Identity);
+		InfoSpawnParams.Owner->OnDestroyed.AddUniqueDynamic(CharacterInfo, &ACharacterInfo::OnSpawnOwnerDestroyed);
+	}
+
+	Character->AssignCharacterInfo(CharacterInfo);
+	Character->FinishSpawning(SpawnTransform);
+	if (!IsValid(Character))
+	{
+		if (IsValid(CharacterInfo) && CharacterInfo != ExistingCharacterInfo)
+		{
+			if (IsValid(CharacterInfo->Loadout))
+				CharacterInfo->Loadout->Destroy();
+			CharacterInfo->Destroy();
+		}
+		return nullptr;
+	}
+
+	if (AFirstPersonPlayerState* PlayerState = Controller->GetPlayerState<AFirstPersonPlayerState>())
+		PlayerState->SetCharacterInfo(CharacterInfo);
+
+	return Character;
 }
 
 void UCharacterSubsystem::SetHoveredCharacter(ACharacterInfo* Character)
@@ -313,6 +394,14 @@ AInventoryLoadout* UCharacterSubsystem::GetCharacterLoadout()
 //=========================================
 //================UTILITIES================
 //=========================================
+ECharacterCreationType UCharacterSubsystem::GetCharacterCreationType() const
+{
+	const UWorld* World = GetWorld();
+	const AFirstPersonGame* GameMode = World ? World->GetAuthGameMode<AFirstPersonGame>() : nullptr;
+
+	return GameMode ? GameMode->CharacterCreationType : ECharacterCreationType::DefaultPawn;
+}
+
 void UCharacterSubsystem::NotifyOfCharacterChange()
 {	
 	if (IsServer() && GetWorld())

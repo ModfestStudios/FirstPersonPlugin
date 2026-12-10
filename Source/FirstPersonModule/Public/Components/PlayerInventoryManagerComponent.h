@@ -23,5 +23,8 @@ public:
 	//===================================================================================================================================================================================
 
 	UPlayerInventoryManagerComponent();
+
+    // INVENTORY
+    virtual void SpawnInventoryFromLoadout(AInventoryLoadout* Loadout, bool bClearExisting) override;
 	
 };

@@ -133,25 +133,19 @@ void UProjectileSubsystem::ProcessProjectileHit(FProjectile& Projectile)
 	if (Projectile.bHitProcessed == true)
 		return;
 
-	FDamageEvent DamageEvent;
+    AActor* HitActor = Projectile.HitResults.GetActor();
+    FPointDamageEvent PointDamageEvent;
 
-
-	/*if we hit an Actor let's notify it*/
-	if (AActor* HitActor = Projectile.HitResults.GetActor())
-	{
-		/*generate hit data*/
-		FPointDamageEvent PointDamageEvent;
-		PointDamageEvent.HitInfo = Projectile.HitResults;
-		PointDamageEvent.Damage = Projectile.GetDamage();
-		//PointDamageEvent.DamageTypeClass = Projectile.DamageType;
-		//PointDamageEvent.ShotDirection = (Projectile.ForwardDirection * -1).Normalize();
-		HitActor->TakeDamage(Projectile.GetDamage(), PointDamageEvent, Projectile.Instigator, Projectile.DamageCauser);
-
-	}
-	else if (UPrimitiveComponent* HitComponent = Projectile.HitResults.GetComponent()) {
-		if (AActor* HitActr = HitComponent->GetOwner())
-			HitActr->TakeDamage(Projectile.GetDamage(), DamageEvent, Projectile.Instigator, Projectile.DamageCauser);
-	}
+    if (!HitActor && Projectile.HitResults.GetComponent())
+        HitActor = Projectile.HitResults.GetComponent()->GetOwner();
+    PointDamageEvent.HitInfo = Projectile.HitResults;
+    PointDamageEvent.Damage = Projectile.GetDamage();
+    PointDamageEvent.DamageTypeClass = Projectile.ProjectileInfo && Projectile.ProjectileInfo->DamageType ? Projectile.ProjectileInfo->DamageType.Get() : UDamageType_Bullet::StaticClass();
+    PointDamageEvent.ShotDirection = (Projectile.HitResults.TraceEnd - Projectile.HitResults.TraceStart).GetSafeNormal();
+    if (PointDamageEvent.ShotDirection.IsNearlyZero())
+        PointDamageEvent.ShotDirection = Projectile.ForwardDirection.GetSafeNormal();
+    if (HitActor && GetWorld()->GetNetMode() != NM_Client)
+        HitActor->TakeDamage(PointDamageEvent.Damage, PointDamageEvent, Projectile.Instigator, Projectile.DamageCauser);
 
 
 	Projectile.bHitProcessed = true; //mark we've already processed this one

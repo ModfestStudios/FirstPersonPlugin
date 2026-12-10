@@ -11,6 +11,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSelectedInventoryManagerUpdated);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnInventoryViewTypeChanged, EInventoryView, NewInventoryView);
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSelectedEquipmentSlotChanged);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnInventoryDragChanged);
 
 
 /**
@@ -21,6 +22,61 @@ class FIRSTPERSONMODULE_API UInventorySubsystem : public UWorldSubsystem
 {
 	GENERATED_BODY()
 public:
+    virtual void Deinitialize() override;
+
+    // Local UI drag context. Inventory ownership still belongs to the managers.
+private:
+    UPROPERTY(Transient)
+    TObjectPtr<class UDragDropOperation> InventoryDragOperation;
+    UPROPERTY(Transient)
+    TWeakObjectPtr<class AInventoryItem> DraggedInventoryItem;
+    UPROPERTY(Transient)
+    TWeakObjectPtr<class UInventoryManagerComponent> DragSourceInventory;
+    UPROPERTY(Transient)
+    TWeakObjectPtr<class UInventoryAttachmentComponent> DragSourceEquipmentSlot;
+    UPROPERTY(Transient)
+    TWeakObjectPtr<class UUserWidget> DragSourceWidget;
+
+public:
+    UPROPERTY(BlueprintAssignable, Category="Inventory|Drag")
+    FOnInventoryDragChanged OnInventoryDragChanged;
+
+    // Called by native drag sources, including operations created by legacy Blueprint events.
+    void BeginInventoryDrag(class UDragDropOperation* Operation, class UUserWidget* SourceWidget);
+    void ClearInventoryDrag();
+
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggingInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class UDragDropOperation* GetInventoryDragOperation() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class AInventoryItem* GetDraggedInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    UObject* GetInventoryDragPayload() const;
+    // Null source inventory means a world/vicinity item.
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class UInventoryManagerComponent* GetDragSourceInventory() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class UInventoryAttachmentComponent* GetDragSourceEquipmentSlot() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class UUserWidget* GetDragSourceWidget() const;
+    // Local storage preview; authority revalidates the actual transfer.
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithInventory(class UInventoryManagerComponent* Inventory) const;
+    // Uses the player's selected equipment container, not the vicinity manager selection.
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithSelectedInventory() const;
+
+    // Exact size match for group highlighting, independent of destination capacity.
+    // Returns false when no inventory item is being dragged.
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemSize(EItemSize Size) const;
+
+private:
+    UFUNCTION()
+    void OnInventoryDragEnded(class UDragDropOperation* Operation);
+    UFUNCTION()
+    void OnDraggedItemDestroyed(AActor* Actor);
 
 
 
@@ -148,6 +204,9 @@ public:
 			virtual class UInventoryAttachmentComponent* GetSelectedEquipmentSlot();
 		UFUNCTION(BlueprintCallable, Category = "Inventory|Equipment|Slots")
 			virtual void SetSelectedEquipmentSlot(class UInventoryAttachmentComponent* Slot);
+
+	// Restore the player's equipped storage selection and refresh listeners on every open.
+	void RestoreEquipmentInventorySelection(class UInventoryManagerComponent* PlayerInventory);
 
 	//=====================================
 	//===========ITEM ATTACHMENT===========

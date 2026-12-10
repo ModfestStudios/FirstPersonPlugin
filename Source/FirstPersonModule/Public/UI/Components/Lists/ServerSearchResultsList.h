@@ -16,8 +16,9 @@ class FIRSTPERSONMODULE_API UServerSearchResultsList : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-
-
+	//*******************
+	//******RESULTS******
+	//*******************
 	UPROPERTY(BlueprintReadOnly, Category = "Search Results")
 		TArray<UServerBrowserSearchResult*> SearchResults;
 
@@ -27,18 +28,22 @@ public:
 
 
 
-	//=================================================================================================================================
-	//============================================================FUNCTIONS============================================================
-	//=================================================================================================================================
+	//=====================
+	//======LIFECYCLE======
+	//=====================
 
 	UServerSearchResultsList(const FObjectInitializer& ObjectInitializer);
 
 	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 
+	//===================
+	//======RESULTS======
+	//===================
 	UFUNCTION()
 		virtual void NativeOnSearchResultsUpdated();
 
-	UFUNCTION(BlueprintImplementableEvent, Category = "Map List", meta = (DisplayName = "On Search Results Updated"))
+	UFUNCTION(BlueprintImplementableEvent, Category = "Search Results", meta = (DisplayName = "On Search Results Updated"))
 		void BP_OnSearchResultsUpdated();
 	
 };

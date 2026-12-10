@@ -13,6 +13,8 @@ static const uint8 INVENTORY_SLOT_SIZE_SM = 1;
 static const uint8 INVENTORY_SLOT_SIZE_MD = 2;
 static const uint8 INVENTORY_SLOT_SIZE_LG = 4;
 static const uint8 INVENTORY_SLOT_SIZE_XLG = 8;
+// Each complete group consumes one Small slot; the remainder is free per container.
+static const int32 INVENTORY_XS_ITEMS_PER_SLOT = 4;
 
 USTRUCT(BlueprintType)
 struct FInventoryGridEntryDebugData
@@ -81,10 +83,18 @@ struct FInventoryEquipmentSlotConfig
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Equipment Slot", meta = (AllowAbstract = "true"))
     TSubclassOf<class AInventoryItem> AcceptedItemClass;
 
+    /** Optional interface filter, combined with AcceptedItemClass when both are set. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Equipment Slot")
+    TSubclassOf<class UInterface> AcceptedItemInterface;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Equipment Slot", meta = (DisplayName = "Default Item Class to Spawn", ToolTip = "Inventory item actor class spawned during default inventory initialization at startup. The manager tries to equip it into this slot, then falls back to storage. Leave empty to start without a default item."))
     TSubclassOf<class AInventoryItem> DefaultItemClass;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Equipment Slot")
+    /** Use AttachmentSocket on the configured component, or find a component with that socket. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Equipment Slot|Attachment")
+    bool bAttachToSocket = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Equipment Slot|Attachment", meta = (EditCondition = "bAttachToSocket"))
     FName AttachmentSocket;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Equipment Slot")
@@ -178,10 +188,12 @@ enum class EItemCondition : uint8
 UENUM(BlueprintType)
 enum class EItemSize : uint8
 {
-	Small,
-	Medium,
-	Large,
-	ExtraLarge
+    // Numeric values follow size order for native and Blueprint comparisons.
+    ExtraSmall = 0,
+    Small = 1,
+    Medium = 2,
+    Large = 3,
+    ExtraLarge = 4
 };
 
 
@@ -218,6 +230,10 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Inventory")
 		bool bEquipOnSpawn = false;
+
+    /** Optional exact equipment destination; NAME_None uses normal automatic routing. */
+    UPROPERTY(EditAnywhere, Category = "Inventory")
+    FName EquipmentSlotID;
 
 	//attachments?
 	//TArray<FInventoryItemSpawnParams> Attachments;
