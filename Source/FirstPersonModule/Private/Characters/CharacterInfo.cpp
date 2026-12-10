@@ -22,7 +22,10 @@ void ACharacterInfo::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	DOREPLIFETIME(ACharacterInfo, FirstName);
 	DOREPLIFETIME(ACharacterInfo, LastName);
 	DOREPLIFETIME(ACharacterInfo, Callsign);
+	DOREPLIFETIME(ACharacterInfo, Gender);
+	DOREPLIFETIME(ACharacterInfo, Portrait);
 
+	DOREPLIFETIME(ACharacterInfo, AssignedRoster);
 }
 
 ACharacterInfo::ACharacterInfo()
@@ -50,9 +53,11 @@ void ACharacterInfo::InitFromAsset(UCharacterAsset* Asset)
 	if (!Asset)
 		return;
 
-	FirstName = Asset->FirstName;
-	
+	FirstName = Asset->FirstName;	
 	LastName = Asset->LastName;
+	Callsign = Asset->Callsign;
+	Gender = Asset->Gender;
+	Portrait = Asset->Portrait;
 
 //	PrimaryWeapon = Asset->PrimaryWeapon;
 }
@@ -76,6 +81,26 @@ void ACharacterInfo::RandomizeName()
 FString ACharacterInfo::GetLastNameFirstName()
 {
 	return LastName + ", " + FirstName;
+}
+
+bool ACharacterInfo::SortAlphabeticallyFirstName(const ACharacterInfo& CharacterA, const ACharacterInfo& CharacterB)
+{
+	const int32 Comparison = CharacterA.FirstName.Compare(CharacterB.FirstName, ESearchCase::IgnoreCase);
+
+	if (Comparison != 0)
+		return Comparison < 0;
+
+	return CharacterA.LastName.Compare(CharacterB.LastName, ESearchCase::IgnoreCase) < 0;
+}
+
+bool ACharacterInfo::SortAlphabeticallyLastName(const ACharacterInfo& CharacterA, const ACharacterInfo& CharacterB)
+{
+	const int32 Comparison = CharacterA.LastName.Compare(CharacterB.LastName, ESearchCase::IgnoreCase);
+
+	if (Comparison != 0)
+		return Comparison < 0;
+
+	return CharacterA.FirstName.Compare(CharacterB.FirstName, ESearchCase::IgnoreCase) < 0;
 }
 
 bool ACharacterInfo::IsSelected()

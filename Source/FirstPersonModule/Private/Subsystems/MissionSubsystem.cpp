@@ -40,13 +40,33 @@
 void UMissionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
-	LoadDefaultMissions();
+	InitializeDefaultMissions();
 }
 
 void UMissionSubsystem::Deinitialize()
 {
 
 }
+
+	//==============================================
+	//================INITIALIZATION================
+	//==============================================
+
+AMissionInfo* UMissionSubsystem::InitializeMissionFromAsset(UMissionAsset* MissionAsset)
+{
+	AMissionInfo* NewMission = GetWorld()->SpawnActor<AMissionInfo>();
+
+	if (NewMission)	
+		NewMission->InitializeFromAsset(MissionAsset);
+	
+	
+	return NewMission;
+}
+
+
+	//==============================================
+	//===============MISSION SELECTION==============
+	//==============================================
 
 AMissionInfo* UMissionSubsystem::GetCurrentMission()
 {
@@ -56,6 +76,17 @@ AMissionInfo* UMissionSubsystem::GetCurrentMission()
 void UMissionSubsystem::SetCurrentMission(AMissionInfo* Mission)
 {
 	CurrentMission = Mission;
+}
+
+void UMissionSubsystem::SetCurrentMissionFromAsset(UMissionAsset* MissionAsset)
+{
+	if(!MissionAsset)
+		return;
+
+	AMissionInfo* NewMission = InitializeMissionFromAsset(MissionAsset);
+	
+	if(NewMission)
+		SetCurrentMission(NewMission);	
 }
 
 void UMissionSubsystem::ClearCurrentMission()
@@ -126,7 +157,6 @@ void UMissionSubsystem::ClearHoveredMission()
 
 
 
-
 void UMissionSubsystem::LoadMissionLevelAsync()
 {
 	/*safety check*/
@@ -187,7 +217,7 @@ void UMissionSubsystem::SortMissionsAlphabetically(TArray<UMissionAsset*>& InMis
 	InMissions.Sort(UMissionAsset::SortAlphabetically);
 }
 
-void UMissionSubsystem::LoadDefaultMissions()
+void UMissionSubsystem::InitializeDefaultMissions()
 {
 	/*gather all the missions and load them*/
 	UAssetManager& AssetManager = UAssetManager::Get();

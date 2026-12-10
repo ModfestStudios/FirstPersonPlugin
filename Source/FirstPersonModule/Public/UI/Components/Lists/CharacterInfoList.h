@@ -27,12 +27,7 @@ class FIRSTPERSONMODULE_API UCharacterInfoList : public UUserWidget
 	GENERATED_BODY()
 public:
 
-	//UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Characters")
-		//bool bSelectableCharactersOnly;
-
-	/*Auto-Binds to a ListView of the same name to allow C++ driven updates*/
-	UPROPERTY(meta = (BindWidget))
-		UListView* LIST_CharacterList;
+	
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Characters")
 		ECharacterInfoListType CharacterSelectionType = ECharacterInfoListType::AllCharacters;

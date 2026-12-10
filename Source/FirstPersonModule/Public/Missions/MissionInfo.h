@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Info.h"
+#include "Missions/Missions.h"
 #include "MissionInfo.generated.h"
 
 /**
@@ -17,6 +18,18 @@ public:
 
 	UPROPERTY(BlueprintReadOnly, Category = "Mission")
 		FText MissionName;
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+		EMissionType MissionType;
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+		FText Summary;
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+		FText Description;
+	UPROPERTY(BlueprintReadOnly, Category = "Mission")
+		UMaterialInterface* PosterImage;
+	
+	
+
+
 
 
 
@@ -25,4 +38,8 @@ public:
 	//===============================================================================================================
 	
 	AMissionInfo();
+
+
+	virtual void InitializeFromAsset(class UMissionAsset* Asset);
+
 };

@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Maps/MapAsset.h"
-#include "Subsystems/MissionSubsystem.h"
+#include "Missions/Missions.h"
 #include "MissionAsset.generated.h"
 
 

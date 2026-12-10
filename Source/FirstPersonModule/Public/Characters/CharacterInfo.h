@@ -23,16 +23,18 @@ class FIRSTPERSONMODULE_API ACharacterInfo : public AInfo
 	GENERATED_BODY()
 public:
 
-	
+
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Character", meta = (ExposeOnSpawn = "TRUE"))
 		FString FirstName;	
 	UPROPERTY(Replicated,BlueprintReadOnly, Category = "Character", meta = (ExposeOnSpawn = "TRUE"))
 		FString LastName;
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Character", meta = (ExposeOnSpawn = "TRUE"))
 		FString Callsign;
-	
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Character", meta = (ExposeOnSpawn = "TRUE"))
-		ECharacterGender Gender = ECharacterGender::Male;
+		ECharacterGender Gender = ECharacterGender::Male;	
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Character", meta = (ExposeOnSpawn = "TRUE"))
+		UTexture2D* Portrait;
+
 
 
 	/*the roster we're assigned to*/
@@ -59,6 +61,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Character", meta=(DisplayName="Get Lastname, Firstname"))
 		FString GetLastNameFirstName();
+
+	/*Comparison callbacks for TArray::Sort; names are compared without case sensitivity.*/
+	static bool SortAlphabeticallyFirstName(const ACharacterInfo& CharacterA, const ACharacterInfo& CharacterB);
+	static bool SortAlphabeticallyLastName(const ACharacterInfo& CharacterA, const ACharacterInfo& CharacterB);
 
 
 	UFUNCTION()

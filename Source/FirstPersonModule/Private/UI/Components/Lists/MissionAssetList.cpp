@@ -3,6 +3,7 @@
 
 #include "UI/Components/Lists/MissionAssetList.h"
 #include "Missions/MissionAsset.h"
+#include "Subsystems/MissionSubsystem.h"
 
 /*engine*/
 #include "Engine/GameInstance.h"
