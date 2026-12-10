@@ -832,6 +832,14 @@ void UFirstPersonViewComponent::AttachCameraToHead(bool bKeepRelativeDistance)
 	}
 }
 
+void UFirstPersonViewComponent::RestoreCameraAfterReaction()
+{
+    bSnapCameraToHead = false;
+    if (Camera && FirstPersonViewRoot)
+        Camera->AttachToComponent(FirstPersonViewRoot, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+    UpdateFirstPersonVisibility();
+}
+
 void UFirstPersonViewComponent::PitchView(float Value)
 {
 	if (Value == 0.0f)

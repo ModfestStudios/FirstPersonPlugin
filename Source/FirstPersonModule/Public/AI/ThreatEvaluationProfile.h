@@ -20,4 +20,9 @@ public:
 		bool bEvaluateDistance = false;
 	UPROPERTY(EditAnywhere, Category = "Threat Scoring", meta = (EditCondition="bEvaluateDistance", ToolTip="X (Time) = Distance (cm) | Y (Value) = Threat Score"))
 		FRuntimeFloatCurve DistanceScore;
+
+	UPROPERTY(EditAnywhere, Category = "Threat Scoring", meta = (InlineEditConditionToggle))
+		bool bEvaluateTimeSinceLastDamage = false;
+	UPROPERTY(EditAnywhere, Category = "Threat Scoring", meta = (EditCondition = "bEvaluateTimeSinceLastDamage", ToolTip = "X = Seconds since this actor last damaged us. Y = Threat score contribution. Values outside the curve's time range use the nearest endpoint. Actors with no damage history contribute zero."))
+		FRuntimeFloatCurve TimeSinceLastDamageScore;
 };

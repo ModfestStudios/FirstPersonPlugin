@@ -36,6 +36,11 @@ public:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+    UFUNCTION()
+    void SelectEquipmentOnClick();
+	virtual void NativeOnDragDetected(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent, UDragDropOperation*& OutOperation) override;
+	virtual bool NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
 
 
 	/*assigns the runtime attachment component represented by this list entry*/
@@ -51,6 +56,8 @@ public:
 		virtual void SetAttachmentComponent(class UInventoryAttachmentComponent* NewAttachment);
 	UFUNCTION(BlueprintPure, Category = "Inventory Attachment")
 		bool HasValidAttachedItem() const;
+	UFUNCTION(BlueprintPure, Category = "Inventory Attachment")
+		bool IsSelectedEquipmentSlot() const;
 
 	UFUNCTION()
 		virtual void OnAttachmentComponentChanged();
@@ -58,4 +65,17 @@ public:
 		void BP_OnAttachmentComponentChanged();
 private:
 	bool bUsesListItemBinding = false;
+
+public:
+    // Drag utilities delegate to the shared subsystem; no widget-owned drag state.
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggingInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class AInventoryItem* GetDraggedInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class UDragDropOperation* GetInventoryDragOperation() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithInventory(class UInventoryManagerComponent* Inventory) const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithSelectedInventory() const;
 };

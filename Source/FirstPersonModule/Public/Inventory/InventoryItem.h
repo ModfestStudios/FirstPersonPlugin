@@ -26,6 +26,11 @@ protected:
 public:
 	FIntPoint RegisteredGridKey;
 
+private:
+	TOptional<FTransform> PendingDropTransform;
+
+public:
+
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Interactive")
 		class UInteractiveComponent* InteractiveComponent;
@@ -38,6 +43,11 @@ public:
 
 
 public:	
+	//===================GROUND PLACEMENT===================
+	// Floor search is performed on authority before releasing inventory ownership.
+	bool FindSafeDropTransform(AActor* DroppingActor, FTransform& OutTransform) const;
+	void PrepareDropTransform(const FTransform& Transform);
+
 	// Sets default values for this actor's properties
 	AInventoryItem(const FObjectInitializer& ObjectInitializer);
 

@@ -35,4 +35,17 @@ public:
 
 
 	
+
+public:
+    // Drag utilities delegate to the shared subsystem; no widget-owned drag state.
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggingInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class AInventoryItem* GetDraggedInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class UDragDropOperation* GetInventoryDragOperation() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithInventory(class UInventoryManagerComponent* Inventory) const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithSelectedInventory() const;
 };

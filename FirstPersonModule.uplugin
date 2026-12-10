@@ -36,7 +36,11 @@
 		{
 			"Name": "SteamSockets",
 			"Enabled": true,
-			"PlatformAllowList": ["Win64", "Mac", "Linux"]
+			"PlatformAllowList": [
+				"Win64",
+				"Mac",
+				"Linux"
+			]
 		},
 		{
 			"Name": "EngineCameras",
@@ -66,5 +70,10 @@
 			"Name": "Niagara",
 			"Enabled": true
 		}
-	]
+	],
+	"PostBuildSteps": {
+		"Win64": [
+			"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"$(PluginDir)/Build/Scripts/WriteBuildInfo.ps1\" -ProjectDir \"$(ProjectDir)\" -TargetName \"$(TargetName)\" -Platform \"$(TargetPlatform)\" -Configuration \"$(TargetConfiguration)\""
+		]
+	}
 }

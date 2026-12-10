@@ -15,6 +15,17 @@ public:
 
 	UPROPERTY(VisibleAnywhere, Category = "Mesh")
 		USkeletalMeshComponent* Mesh;
+
+private:
+    // Visual components only: never duplicate gameplay item actors or inventory components.
+    UPROPERTY(Transient)
+    TMap<TWeakObjectPtr<USceneComponent>, TObjectPtr<USceneComponent>> AttachmentCopies;
+
+	//================ PREVIEW ATTACHMENTS ================
+public:
+    void SyncEquipmentAttachments(class ACharacter* SourceCharacter, class USceneCaptureComponent2D* Capture);
+    void ClearEquipmentAttachments(class USceneCaptureComponent2D* Capture);
+    USceneComponent* GetAttachmentCopy(USceneComponent* Source) const;
 	
 public:	
 	// Sets default values for this actor's properties

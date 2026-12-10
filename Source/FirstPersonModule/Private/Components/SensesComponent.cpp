@@ -2,6 +2,10 @@
 
 
 #include "Components/SensesComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/SceneComponent.h"
+#include "GameFramework/Character.h"
+#include "Components/VitalsComponent.h"
 #include "AI/SensesEvaluationProfile.h"
 
 /*characters*/
@@ -53,147 +57,91 @@ void USensesComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 
 void USensesComponent::EvaluateSenses(USensesEvaluationProfile* SensesProfile, float DeltaTime)
 {
-	if (!SensesProfile)
+	if (!GetOwner() || !GetOwner()->HasAuthority() || !SensesProfile)
 		return;
-
 
 	if (const TSet<AActor*>* ActorsToEvaluate = GetActorsToEvaluate())
 	{
-	/*loop through actors*/
 		for (AActor* Actor : *ActorsToEvaluate)
 		{
-			/*validation check*/
-			if (!IsValid(Actor) || Actor == GetOwner())
+			if (!IsValid(Actor) || Actor == GetOwner() || SensedActors.Contains(Actor))
 				continue;
 
-			/*if they've not been sensed we need to do a quick check to see if they're within the realm of possible*/
-			if (!SensedActors.Contains(Actor))
+			// Collect nearby candidates; EvaluateVision performs the visibility trace once.
+			if (SensesProfile->bHasVision && IsWithinDistance(Actor, SensesProfile->MaxVisionDistance))
 			{
-				bool bShouldAdd = false;
-				/*quick vision-potential check*/
-				if (SensesProfile->bHasVision && IsWithinVisualRange(Actor,SensesProfile->MaxVisionDistance))
-					bShouldAdd = true;
+				FSensesEvaluation ActorEvaluation;
 
-
-
-				if (bShouldAdd)
-				{
-					FSensesEvaluation ActorEvaluation = FSensesEvaluation();
-					ActorEvaluation.AwarenessState = EActorAwarenessState::Unaware; //make sure they start off being unaware of
-					ActorEvaluation.TimeInSightToDetect = FMath::FRandRange(SensesProfile->VisualDetectionDelayRange.X, SensesProfile->VisualDetectionDelayRange.Y); //generate a small variation to how long it takes to spot them
-
-					/*add*/
-					SensedActors.Add(Actor, ActorEvaluation);
-				}
+				ActorEvaluation.Actor = Actor;
+				ActorEvaluation.TimeInSightToDetect = FMath::FRandRange(SensesProfile->VisualDetectionDelayRange.X, SensesProfile->VisualDetectionDelayRange.Y);
+				SensedActors.Add(Actor, ActorEvaluation);
 			}
 		}
 	}
 
+	for (auto It = SensedActors.CreateIterator(); It; ++It)
+	{
+		if (!It.Key().IsValid())
+			It.RemoveCurrent();
+	}
 
 	if (SensesProfile->bHasVision)
 		EvaluateVision(SensesProfile, DeltaTime);
-
-	//if(!SensesProfile)
-	//	return;
-
-
-	///*init*/
-	//if (const TSet<AActor*>* ActorsToEvaluate = GetActorsToEvaluate())
-	//{
-
-	//}
-
-
-
-	///*start by seeing who hasn't been sensed yet - and evaluate if they're within any of our sensory ranges*/
-	//for (int32 i = 0; i < ActorsToEvaluate.Num(); i++)
-	//{
-	//	AActor* Actor = ActorsToEvaluate[i];
-
-	//	if (IsValid(Actor))
-	//	{
-	//		/*if they've not yet been sensed - evaulate if they should be*/
-	//		if (!SensedActors.Contains(Actor))
-	//		{				
-	//			if ((bHasVision && IsWithinVisualRange(Actor)))
-	//			{
-	//				FSensesEvaluation ActorEvaluation = FSensesEvaluation();
-	//				ActorEvaluation.AwarenessState = EActorAwarenessState::Unaware; //Makes sure we're unaware of them at first
-	//				ActorEvaluation.TimeInSightToDetect = FMath::FRandRange(VisualDetectionDelayRange.X,VisualDetectionDelayRange.Y); //Gives a random variance to how quickly we spot this actor visually
-	//				
-	//				/*add to evaluation list*/
-	//				SensedActors.Add(Actor, ActorEvaluation);					
-	//			}
-	//		}
-	//	}
-	//	else
-	//		continue;
-
-	//}
-
-	///*now that we've marked who falls within our senses - let's go ahead and evaluate our latest updates about them*/
-	///*update vision*/
-	//if (bHasVision)
-	//	EvaluateVision(DeltaTime);
+	else
+		SensedActors.Empty();
 }
 
 void USensesComponent::EvaluateVision(USensesEvaluationProfile* SensesProfile, float DeltaTime)
 {
-	/*loop through actors within our senses*/
 	for (TPair<TWeakObjectPtr<AActor>, FSensesEvaluation>& Pair : SensedActors)
 	{
-		/*init evaluation*/
 		AActor* Actor = Pair.Key.Get();
 		FSensesEvaluation& Evaluation = Pair.Value;
 
-		/*skip if invalid*/
-		if(!Actor)
+		if (!IsValid(Actor))
 			continue;
-		
-		
-		if (IsWithinVisualRange(Actor, SensesProfile->MaxVisionDistance))
+
+		const bool bVisible = IsWithinDistance(Actor, SensesProfile->MaxVisionDistance) && HasLineOfSightOf(Actor);
+
+		if (bVisible)
 		{
 			Evaluation.TimeInSight += DeltaTime;
+			Evaluation.TimeSinceSightLost = 0.0f;
+			Evaluation.bCurrentlySeen = HasActorExceededVisualDetectionTime(Actor);
 
-			if (Evaluation.AwarenessState >= EActorAwarenessState::Detected)
-			{
-				if (Evaluation.bCurrentlySeen)
-				{
-					Evaluation.LastSeenLocation = Actor->GetActorLocation();
-				}
-			}
-
-			if (Evaluation.bCurrentlySeen == false && HasActorExceededVisualDetectionTime(Actor))
-				Evaluation.bCurrentlySeen = true;
-
-			if (Evaluation.AwarenessState < EActorAwarenessState::Detected && Evaluation.bCurrentlySeen == true)
+			if (Evaluation.bCurrentlySeen)
 				Evaluation.AwarenessState = EActorAwarenessState::Detected;
-
-			/*small buffer that prevents TimeSinceSightLost from resetting instantly if AI loses sight of Actor for a brief moment*/
-			if(Evaluation.TimeInSight > SensesProfile->TimeBeforeSightReset)
-				Evaluation.TimeSinceSightLost = 0.0f;			
-		}			
+		}
 		else
 		{
 			Evaluation.TimeSinceSightLost += DeltaTime;
-			
 			Evaluation.bCurrentlySeen = false;
 
 			if (Evaluation.AwarenessState >= EActorAwarenessState::Detected)
-			{
 				Evaluation.AwarenessState = EActorAwarenessState::Lost;
-			}
 
-			/*small buffer that prevents TimeInSight from resetting instantly if AI loses sight of Actor for a brief moment*/
+			// Preserve detection progress through brief interruptions.
 			if (Evaluation.TimeSinceSightLost > SensesProfile->TimeBeforeSightReset)
 				Evaluation.TimeInSight = 0.0f;
-		}		
-		
-		Evaluation.SightStrength = GetVisualStrengthAgainstActor(Actor,SensesProfile->VisualFalloff,SensesProfile->MaxVisionDistance);
-		Evaluation.Distance = GetDistanceToActor(Actor);
-		
 		}
-		
+
+		Evaluation.SightStrength = bVisible ? GetVisualStrengthAgainstActor(Actor, SensesProfile->VisualFalloff, SensesProfile->MaxVisionDistance) : 0.0f;
+
+		// Only confirmed visual observations refresh remembered position and vitals.
+		if (Evaluation.bCurrentlySeen)
+		{
+			const UVitalsComponent* Vitals = Actor->FindComponentByClass<UVitalsComponent>();
+
+			Evaluation.LastSeenTime = GetWorld()->GetTimeSeconds();
+			Evaluation.LastSeenLocation = Actor->GetActorLocation();
+			Evaluation.bHasObservedVitals = Vitals != nullptr;
+			Evaluation.bObservedAlive = !Vitals || Vitals->GetLifeState() == ECharacterLifeState::Alive;
+			Evaluation.ObservedHealthFraction = Vitals ? FMath::Clamp(Vitals->GetHealth() / FMath::Max(1.0f, Vitals->GetMaxHealth()), 0.0f, 1.0f) : 1.0f;
+		}
+
+		if (Evaluation.LastSeenTime >= 0.0f)
+			Evaluation.Distance = FVector::Distance(GetOwner()->GetActorLocation(), Evaluation.LastSeenLocation);
+	}
 }
 
 //TArray<FActorEvaluation> USensesComponent::GetAllKnownActors()
@@ -214,6 +162,28 @@ FSensesEvaluation USensesComponent::GetActorEvaluation(AActor* Actor) const
 		return FSensesEvaluation();
 }
 
+TArray<FSensesEvaluation> USensesComponent::GetSensesDebugEvaluations() const
+{
+	TArray<FSensesEvaluation> Evaluations;
+	const auto SortByActor = [](const FSensesEvaluation& Left, const FSensesEvaluation& Right)
+	{
+		return Left.Actor->GetPathName() < Right.Actor->GetPathName();
+	};
+
+	for (const auto& Pair : SensedActors)
+	{
+		if (!Pair.Key.IsValid())
+			continue;
+
+		// The map key owns actor identity; runtime observations may leave Actor unset.
+		FSensesEvaluation& Evaluation = Evaluations.Add_GetRef(Pair.Value);
+		Evaluation.Actor = Pair.Key.Get();
+	}
+
+	Evaluations.Sort(SortByActor);
+	return Evaluations;
+}
+
 float USensesComponent::GetDistanceToActor(AActor* Actor)
 {
 	if (!Actor || !GetOwner())
@@ -224,10 +194,7 @@ float USensesComponent::GetDistanceToActor(AActor* Actor)
 
 bool USensesComponent::IsWithinVisualRange(AActor* Actor, float MaxVisionDistance)
 {
-	if (!Actor)
-		return false;
-
-	return GetDistanceToActor(Actor) <= MaxVisionDistance;
+	return IsWithinDistance(Actor, MaxVisionDistance);
 }
 
 bool USensesComponent::HasActorExceededVisualDetectionTime(AActor* Actor)
@@ -242,14 +209,14 @@ bool USensesComponent::HasActorExceededVisualDetectionTime(AActor* Actor)
 
 float USensesComponent::GetVisualStrengthAgainstActor(AActor* Actor, FRuntimeFloatCurve VisualFallofCurve, float MaxVisionDistance)
 {
-	if(!IsWithinVisualRange(Actor, MaxVisionDistance))
+	if (!IsWithinDistance(Actor, MaxVisionDistance))
 		return 0.0f;
 
 	const FRichCurve* VisualCurve = VisualFallofCurve.GetRichCurveConst();
 
 	if (VisualCurve && !VisualCurve->IsEmpty())
 	{
-		float NormalizedDistance = FMath::Clamp(GetDistanceToActor(Actor) / MaxVisionDistance, 0.0f, 1.0f);
+		const float NormalizedDistance = MaxVisionDistance > 0.0f ? FMath::Clamp(GetDistanceToActor(Actor) / MaxVisionDistance, 0.0f, 1.0f) : 0.0f;
 		float VisualStrength = VisualCurve->Eval(NormalizedDistance);
 
 		/*truncate to two decimal places*/
@@ -332,3 +299,63 @@ const TSet<AActor*>* USensesComponent::GetActorsToEvaluate() const
 //	return Actors;
 //}
 
+
+// Spatial queries (do not modify observation memory)
+FTransform USensesComponent::GetEyeTransform() const
+{
+    const AActor* Owner = GetOwner();
+    const ACharacter* Character = Cast<ACharacter>(Owner);
+    const USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
+
+    if (!IsValid(Owner))
+        return FTransform::Identity;
+
+    if (!EyeSocketName.IsNone() && Mesh && Mesh->DoesSocketExist(EyeSocketName))
+        return Mesh->GetSocketTransform(EyeSocketName, RTS_World);
+
+    const USceneComponent* Root = Owner->GetRootComponent();
+
+    return Root ? Root->GetComponentTransform() : Owner->GetActorTransform();
+}
+
+bool USensesComponent::IsWithinDistance(AActor* ActorToCheck, float Distance) const
+{
+    return IsWithinRange(ActorToCheck, 0.0f, Distance);
+}
+
+bool USensesComponent::IsWithinRange(AActor* ActorToCheck, float MinDistance, float MaxDistance) const
+{
+    const AActor* Owner = GetOwner();
+
+    if (!IsValid(Owner) || !IsValid(ActorToCheck) || Owner == ActorToCheck || !FMath::IsFinite(MinDistance) || !FMath::IsFinite(MaxDistance) || MinDistance < 0.0f || MaxDistance < MinDistance)
+        return false;
+
+    const double Distance = FVector::Distance(Owner->GetActorLocation(), ActorToCheck->GetActorLocation());
+
+    return Distance >= MinDistance && Distance <= MaxDistance;
+}
+
+bool USensesComponent::HasLineOfSightOf(AActor* ActorToCheck) const
+{
+    const AActor* Owner = GetOwner();
+    UWorld* World = GetWorld();
+    FVector TargetEyes;
+    FRotator TargetRotation;
+    FHitResult Hit;
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(SensesLineOfSight), false);
+
+    if (!IsValid(Owner) || !IsValid(ActorToCheck) || Owner == ActorToCheck || !World)
+        return false;
+
+    const FVector EyeLocation = GetEyeTransform().GetLocation();
+
+    ActorToCheck->GetActorEyesViewPoint(TargetEyes, TargetRotation);
+    Params.AddIgnoredActor(Owner);
+
+    if (EyeLocation.ContainsNaN() || TargetEyes.ContainsNaN())
+        return false;
+
+    const bool bBlocked = World->LineTraceSingleByChannel(Hit, EyeLocation, TargetEyes, ECC_Visibility, Params);
+
+    return !bBlocked || Hit.GetActor() == ActorToCheck;
+}

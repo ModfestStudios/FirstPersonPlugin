@@ -9,6 +9,18 @@ public class FirstPersonModule : ModuleRules
 	{
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
 		
+		// Match the plugin's Windows-host post-build hook. Keep each target/config separate.
+		if (Target.ProjectFile != null && BuildHostPlatform.Current.Platform == UnrealTargetPlatform.Win64)
+		{
+			string BuildInfoPath = $"Binaries/{Target.Platform}/BuildInfo/{Target.Name}-{Target.Configuration}.ini";
+			PrivateDefinitions.Add($"FIRST_PERSON_BUILD_INFO_PATH=\"{BuildInfoPath}\"");
+			PrivateDefinitions.Add($"FIRST_PERSON_BUILD_TARGET=\"{Target.Name}\"");
+			PrivateDefinitions.Add($"FIRST_PERSON_BUILD_CONFIGURATION=\"{Target.Configuration}\"");
+			PrivateDefinitions.Add($"FIRST_PERSON_BUILD_PLATFORM=\"{Target.Platform}\"");
+			RuntimeDependencies.Add(System.IO.Path.Combine(Target.ProjectFile.Directory.FullName, BuildInfoPath), StagedFileType.NonUFS);
+			ExternalDependencies.Add(System.IO.Path.Combine(PluginDirectory, "Build", "Scripts", "WriteBuildInfo.ps1"));
+		}
+		
 		PublicIncludePaths.AddRange(
 			new string[] 
 			{

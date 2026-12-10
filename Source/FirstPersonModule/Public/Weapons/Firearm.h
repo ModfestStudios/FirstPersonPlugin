@@ -38,6 +38,7 @@ protected:
 		float ShotsFired = 0;
 private:
 	FTimerHandle FireIntervalTimer;
+    double LastAuthoritativeShotTime = -DBL_MAX;
 
 
 	/*bullet-spread*/

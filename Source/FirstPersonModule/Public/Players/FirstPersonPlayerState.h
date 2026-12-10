@@ -99,6 +99,8 @@ public:
 public:
 	UFUNCTION(BlueprintCallable, Category = "Player State|Character")
 		virtual void SetCharacterInfo(class ACharacterInfo* NewCharacterInfo);
+	UFUNCTION(BlueprintPure, Category = "Player State|Character")
+		class ACharacterInfo* GetCharacterInfo() const;
 
 //=========================
 //=========LOADOUT=========

@@ -22,6 +22,8 @@ void ACharacterInfo::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	DOREPLIFETIME(ACharacterInfo, FirstName);
 	DOREPLIFETIME(ACharacterInfo, LastName);
 	DOREPLIFETIME(ACharacterInfo, Callsign);
+	DOREPLIFETIME(ACharacterInfo, Gender);
+	DOREPLIFETIME(ACharacterInfo, BodyMesh);
 
 }
 
@@ -99,4 +101,19 @@ void ACharacterInfo::SetAssignedRoster(ARosterInfo* Roster)
 void ACharacterInfo::ClearAssignedRoster()
 {
 	AssignedRoster = nullptr;
+}
+
+void ACharacterInfo::OnSpawnOwnerDestroyed(AActor* DestroyedOwner)
+{
+	if (!HasAuthority() || GetOwner() != DestroyedOwner)
+		return;
+
+	if (IsValid(Loadout) && Loadout->GetOwner() == this)
+		Loadout->Destroy();
+	Destroy();
+}
+
+void ACharacterInfo::OnRep_Appearance()
+{
+	OnAppearanceChanged.Broadcast();
 }

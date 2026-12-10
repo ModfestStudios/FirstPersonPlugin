@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "AIController.h"
+#include "AI/BehaviorEvaluationTypes.h"
 #include "FirstPersonAIController.generated.h"
 
 /**
@@ -22,6 +23,8 @@ private:
 		AActor* CurrentTarget;
 	UPROPERTY()
 		AActor* PreviousTarget;
+    UPROPERTY(Transient)
+    FName TargetOutputKey = NAME_None;
 	
 
 
@@ -50,6 +53,8 @@ public:
 		virtual bool HasTarget();
 	UFUNCTION(BlueprintCallable, Category = "Targets")
 		virtual void SetTarget(AActor* NewTarget);
+    // Optional checked-output binding maintained when a selected candidate expires. Rebinding does not alter old keys.
+    void SetTargetOutputKey(FName Key);
 	UFUNCTION(BlueprintCallable, Category = "Targets")
 		virtual AActor* GetTarget() const;
 
@@ -63,6 +68,11 @@ public:
 		virtual AActor* GetHighestThreat();
 	UFUNCTION(BlueprintCallable, Category = "Threats")
 		virtual AActor* GetLowestThreat();
+	UFUNCTION(BlueprintPure, Category = "Threats")
+		virtual TArray<AActor*> GetThreats();
+	UFUNCTION(BlueprintPure, Category = "Threats")
+		virtual TArray<AActor*> GetThreatsFiltered(const FThreatFilter& Filter);
+
 
 
 	//====================

@@ -1,9 +1,14 @@
 // Copyright (c) Modfest Studios
 #include "Components/InventoryAttachmentComponent.h"
 #include "Components/InventoryManagerComponent.h"
+#include "Components/InventoryItemComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/Character.h"
 #include "Inventory/InventoryItem.h"
 #include "Components/SceneComponent.h"
 #include "Net/UnrealNetwork.h"
+#include "Subsystems/InventorySubsystem.h"
+#include "Engine/World.h"
 
 UInventoryAttachmentComponent::UInventoryAttachmentComponent()
 {
@@ -30,38 +35,71 @@ bool UInventoryAttachmentComponent::IsItemEquipped() const { return IsValid(Atta
 
 bool UInventoryAttachmentComponent::CanAcceptItem(const AInventoryItem* Item) const
 {
-    if (!IsValid(Item) || IsItemEquipped())
+    return !IsItemEquipped() && AcceptsItemClass(Item);
+}
+
+bool UInventoryAttachmentComponent::AcceptsItemClass(const AInventoryItem* Item) const
+{
+    if (!IsValid(Item))
         return false;
-    // Specialized slots require a type; hands may accept any inventory item.
-    if (!Config.AcceptedItemClass)
-        return Config.SlotKind != EInventoryEquipmentSlotKind::Equipment;
-    return Item->IsA(Config.AcceptedItemClass);
+    if (Config.AcceptedItemClass && !Item->IsA(Config.AcceptedItemClass))
+        return false;
+    if (Config.AcceptedItemInterface && !Item->GetClass()->ImplementsInterface(Config.AcceptedItemInterface))
+        return false;
+    // Specialized slots need at least one filter; unfiltered hands accept any item.
+    return Config.AcceptedItemClass || Config.AcceptedItemInterface || Config.SlotKind != EInventoryEquipmentSlotKind::Equipment;
 }
 
 void UInventoryAttachmentComponent::ApplyAttachment()
 {
-    if (IsValid(AttachedItem))
-        if (USceneComponent* Target = GetAttachmentTarget())
-        {
-            AttachedItem->AttachToComponent(Target, FAttachmentTransformRules::SnapToTargetNotIncludingScale, Config.AttachmentSocket);
-            AttachedItem->SetActorRelativeTransform(Config.AttachmentTransform);
-        }
+    USceneComponent* Target = GetAttachmentTarget();
+    UInventoryItemComponent* ItemComponent = IsValid(AttachedItem) ? AttachedItem->GetItemComponent() : nullptr;
+
+    if (!IsValid(AttachedItem) || !IsValid(Target))
+        return;
+
+    const FName Socket = Config.bAttachToSocket && Target->DoesSocketExist(Config.AttachmentSocket) ? Config.AttachmentSocket : NAME_None;
+    const FTransform ItemOffset = IsValid(ItemComponent) ? ItemComponent->AttachmentOffset : FTransform::Identity;
+
+    if (AttachedItem->AttachToComponent(Target, FAttachmentTransformRules::SnapToTargetNotIncludingScale, Socket))
+        AttachedItem->SetActorRelativeTransform(ItemOffset * Config.AttachmentTransform);
 }
 
 USceneComponent* UInventoryAttachmentComponent::GetAttachmentTarget() const
 {
+    TArray<USceneComponent*> Components;
+    ACharacter* Character = Cast<ACharacter>(GetOwner());
+
     if (!GetOwner())
         return nullptr;
 
-    TArray<USceneComponent*> Components;
-
     GetOwner()->GetComponents(Components);
+    // Explicit component selection takes precedence; disabling sockets retains component attachment.
+    if (!Config.AttachmentComponentName.IsNone())
+    {
+        for (USceneComponent* Component : Components)
+            if (Component->GetFName() == Config.AttachmentComponentName)
+                return Component;
+        return GetOwner()->GetRootComponent();
+    }
+    if (!Config.bAttachToSocket || Config.AttachmentSocket.IsNone())
+        return GetOwner()->GetRootComponent();
+    // Prefer the character's third-person mesh when multiple meshes have matching sockets.
+    if (Character && Character->GetMesh() && Character->GetMesh()->DoesSocketExist(Config.AttachmentSocket))
+        return Character->GetMesh();
     for (USceneComponent* Component : Components)
-        if ((!Config.AttachmentComponentName.IsNone() && Component->GetFName() == Config.AttachmentComponentName) ||
-            (Config.AttachmentComponentName.IsNone() && !Config.AttachmentSocket.IsNone() && Component->DoesSocketExist(Config.AttachmentSocket)))
+        if (Component->DoesSocketExist(Config.AttachmentSocket))
             return Component;
     return GetOwner()->GetRootComponent();
 }
 
-void UInventoryAttachmentComponent::OnRep_AttachedItem() { ApplyAttachment(); }
+void UInventoryAttachmentComponent::OnRep_AttachedItem()
+{
+    ApplyAttachment();
+    if (IsValid(InventoryManager))
+        InventoryManager->OnInventoryUpdated.Broadcast();
+    if (UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr)
+        if (Subsystem->GetSelectedEquipmentSlot() == this)
+            Subsystem->SetSelectedEquipmentSlot(this);
+}
 

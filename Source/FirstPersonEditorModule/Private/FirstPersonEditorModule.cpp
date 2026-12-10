@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "FirstPersonEditorModule.h"
+#include "Widgets/Views/BehaviorTreeEvaluations.h"
 #include "Logging.h"
 #include "AssetToolsModule.h"
 #include "CoreMinimal.h"
@@ -129,6 +130,9 @@ void FFirstPersonEditorModule::StartupModule()
 {
     IAssetTools& AssetTools = FModuleManager::LoadModuleChecked<FAssetToolsModule>("AssetTools").Get();
 
+    EvaluationsExtension = MakeShared<FBehaviorTreeEvaluationsExtension>();
+    EvaluationsExtension->Startup();
+
     // Register a custom asset category
     FirstPersonCategory = AssetTools.RegisterAdvancedAssetCategory(
         FName(TEXT("First Person Module")),  // Category identifier
@@ -171,6 +175,12 @@ void FFirstPersonEditorModule::StartupModule()
 
 void FFirstPersonEditorModule::ShutdownModule()
 {
+    if (EvaluationsExtension)
+    {
+        EvaluationsExtension->Shutdown();
+        EvaluationsExtension.Reset();
+    }
+
     /*if (FModuleManager::Get().IsModuleLoaded("AssetTools"))
     {
         IAssetTools& AssetTools = FModuleManager::GetModuleChecked<FAssetToolsModule>("AssetTools");
