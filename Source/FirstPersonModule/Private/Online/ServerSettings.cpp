@@ -1,8 +1,9 @@
 // Copyright Modfest Studios
 #include "Online/ServerSettings.h"
 
-//========================================================FUNCTIONS========================================================
-//=====================CONFIGURATION=====================
+//=========================
+//======CONFIGURATION======
+//=========================
 FName UServerSettings::GetOnlineProvider() const
 {
 	return OnlineProvider;
@@ -18,19 +19,9 @@ FSoftObjectPath UServerSettings::GetReturnMap() const
 	return ReturnMap;
 }
 
-FServerSearchSettings UServerSettings::GetLANSearch() const
+FServerSearchSettings UServerSettings::GetDefaultSearchSettings() const
 {
-	return LANSearch;
-}
-
-float UServerSettings::GetRefreshInterval() const
-{
-	return RefreshInterval;
-}
-
-float UServerSettings::GetMaximumRetryInterval() const
-{
-	return MaximumRetryInterval;
+	return DefaultSearchSettings;
 }
 
 float UServerSettings::GetStaleAfterSeconds() const

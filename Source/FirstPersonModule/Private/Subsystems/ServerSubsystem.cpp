@@ -5,6 +5,9 @@
 #include "OnlineSubsystem.h"
 #include "OnlineSubsystemUtils.h"
 #include "Interfaces/OnlineIdentityInterface.h"
+#include "Interfaces/OnlineFriendsInterface.h"
+#include "Interfaces/OnlineExternalUIInterface.h"
+#include "Interfaces/OnlinePresenceInterface.h"
 #include "Online/OnlineSessionNames.h"
 #include "Engine/NetConnection.h"
 #include "Engine/PendingNetGame.h"
@@ -23,6 +26,7 @@
 #include "GameModes/FirstPersonGameState.h"
 #include "Maps/MapAsset.h"
 #include "Subsystems/MapSubsystem.h"
+#include "Misc/PackageName.h"
 #include "../Logging.h"
 
 const FName UServerSubsystem::SERVER_NAME(TEXT("SERVER_NAME"));
@@ -38,15 +42,16 @@ FNetDriverDefinition SavedGameDriver;
 bool bHadGameDriver = false;
 }
 
-//========================================================FUNCTIONS========================================================
-//========================INITIALIZATION========================
+//==========================
+//======INITIALIZATION======
+//==========================
 void UServerSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 
-	RequestedSearchSettings = GetDefault<UServerSettings>()->LANSearch;
-	RequestedSearchSettings.ConnectionType = EServerConnectionType::LAN;
+	RequestedSearchSettings = GetDefault<UServerSettings>()->DefaultSearchSettings;
 	bDeinitializing = false;
+	BindSteamInvites();
 	if (GEngine)
 	{
 		NetworkFailureHandle = GEngine->OnNetworkFailure().AddUObject(this, &UServerSubsystem::OnNetworkFailure);
@@ -59,7 +64,13 @@ void UServerSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 void UServerSubsystem::Deinitialize()
 {
 	bDeinitializing = true;
-	bLANDiscoveryActive = false;
+	if (SocialInterface.IsValid())
+		SocialInterface->ClearOnSessionUserInviteAcceptedDelegate_Handle(InviteAcceptedHandle);
+	SocialInterface.Reset();
+	if (SocialUI.IsValid())
+		SocialUI->ClearOnExternalUIChangeDelegate_Handle(OverlayHandle);
+	SocialUI.Reset();
+	PendingInvite = nullptr;
 	bRefreshPending = false;
 	FTSTicker::GetCoreTicker().RemoveTicker(DiscoveryTickerHandle);
 	FWorldDelegates::OnWorldBeginTearDown.Remove(WorldTearDownHandle);
@@ -92,7 +103,9 @@ void UServerSubsystem::Deinitialize()
 }
 
 
-//=====================LEGACY SETTINGS=====================
+//===========================
+//======LEGACY SETTINGS======
+//===========================
 FString UServerSubsystem::GetServerName() const
 {
 	return ServerName;
@@ -123,9 +136,9 @@ void UServerSubsystem::SetDirectConnectURL(const FString& Value)
 	DirectConnectURL = Value;
 }
 
-//======================
-//=======SESSIONS=======
-//======================
+//====================
+//======SESSIONS======
+//====================
 
 FSessionInfo UServerSubsystem::GetCurrentSessionInfo()
 {
@@ -152,6 +165,7 @@ FServerSessionInfo UServerSubsystem::GetServerSessionInfo() const
 	{
 		Info.ServerName = ActiveHostSettings.ServerName;
 		Info.MaxPlayers = ActiveHostSettings.MaxPlayers;
+		Info.Visibility = ActiveHostSettings.Visibility == EServerVisibility::Public && !ActiveHostSettings.bPubliclyListed ? EServerVisibility::Private : ActiveHostSettings.Visibility;
 	}
 	if (Session)
 	{
@@ -159,7 +173,9 @@ FServerSessionInfo UServerSubsystem::GetServerSessionInfo() const
 		Info.ConnectionType = Session->SessionSettings.bIsLANMatch ? EServerConnectionType::LAN : EServerConnectionType::Online;
 		Info.MaxPlayers = Session->SessionSettings.NumPublicConnections;
 		Info.CurrentPlayers = FMath::Max(0, Info.MaxPlayers - Session->NumOpenPublicConnections);
-		Info.bPubliclyListed = Session->SessionSettings.bShouldAdvertise;
+		Info.Visibility = !Session->SessionSettings.bShouldAdvertise ? EServerVisibility::Private :
+			(Session->SessionSettings.bAllowJoinViaPresenceFriendsOnly ? EServerVisibility::FriendsOnly : EServerVisibility::Public);
+		Info.bPubliclyListed = Info.Visibility == EServerVisibility::Public;
 	}
 
 	return Info;
@@ -187,12 +203,24 @@ bool UServerSubsystem::IsSessionValid()
 	return SessionInterface.IsValid() || ResolveLANInterface().IsValid();
 }
 
-//=====================HOSTING=====================
+//===================
+//======HOSTING======
+//===================
+FServerHostSettings UServerSubsystem::GetRequestedHostSettings() const
+{
+	return RequestedHostSettings;
+}
+
+void UServerSubsystem::SetRequestedHostSettings(const FServerHostSettings& Settings)
+{
+	RequestedHostSettings = Settings;
+}
+
 void UServerSubsystem::StartServer(const FServerHostSettings& Settings)
 {
 	const FGuid RequestId = FGuid::NewGuid();
 	UMapSubsystem* Maps = GetGameInstance()->GetSubsystem<UMapSubsystem>();
-	const UMapAsset* Map = Maps ? Maps->GetNextMap() : nullptr;
+	FServerHostSettings ResolvedSettings = Settings;
 	UWorld* World = GetWorld();
 	FOnlineSessionSettings OnlineSettings;
 	FString MapURL;
@@ -200,14 +228,27 @@ void UServerSubsystem::StartServer(const FServerHostSettings& Settings)
 
 	if (bDeinitializing)
 		return;
-	if (!World || !Map || Map->Level.IsNull() || Settings.MaxPlayers < 1 || !Password.IsEmpty())
+	if (Settings.Visibility == EServerVisibility::FriendsOnly && Settings.ConnectionType != EServerConnectionType::Online)
+	{
+		ReportFailure(RequestId, EServerOperation::Host, EServerError::Unsupported);
+		return;
+	}
+	if (!StaticEnum<EServerVisibility>()->IsValidEnumValue(static_cast<int64>(Settings.Visibility)) ||
+		!StaticEnum<EServerConnectionType>()->IsValidEnumValue(static_cast<int64>(Settings.ConnectionType)))
+	{
+		ReportFailure(RequestId, EServerOperation::Host, EServerError::InvalidRequest);
+		return;
+	}
+	if (ResolvedSettings.Map.IsNull() && Maps && IsValid(Maps->GetNextMap()))
+		ResolvedSettings.Map = Maps->GetNextMap()->Level;
+	if (!World || ResolvedSettings.Map.IsNull() || Settings.MaxPlayers < 1 || !Password.IsEmpty())
 	{
 		ReportFailure(RequestId, EServerOperation::Host, EServerError::InvalidRequest);
 
 		return;
 	}
-	MapURL = Maps->SantizeMapPath(Map->Level.ToString());
-	if (MapURL.IsEmpty())
+	MapURL = ResolvedSettings.Map.ToSoftObjectPath().GetLongPackageName();
+	if (!FPackageName::IsValidLongPackageName(MapURL) || !FPackageName::DoesPackageExist(MapURL))
 	{
 		ReportFailure(RequestId, EServerOperation::Host, EServerError::InvalidRequest);
 
@@ -216,7 +257,7 @@ void UServerSubsystem::StartServer(const FServerHostSettings& Settings)
 	if (ServerState == EServerState::Hosting || ServerState == EServerState::Connected)
 	{
 		// Rehost only after the old provider and network world have both been released.
-		QueuedHostSettings = Settings;
+		QueuedHostSettings = ResolvedSettings;
 		bHostQueued = true;
 		bJoinQueued = false;
 		BeginLeave(EServerOperation::Leave);
@@ -235,7 +276,7 @@ void UServerSubsystem::StartServer(const FServerHostSettings& Settings)
 
 		return;
 	}
-	StopLANDiscovery();
+	CancelSessionSearch();
 	if (bSearchingForServers || ServerState != EServerState::Idle)
 	{
 		ReportFailure(RequestId, EServerOperation::Host, EServerError::OperationInProgress);
@@ -261,7 +302,7 @@ void UServerSubsystem::StartServer(const FServerHostSettings& Settings)
 
 		return;
 	}
-	ActiveHostSettings = Settings;
+	ActiveHostSettings = ResolvedSettings;
 	PendingMapURL = MapURL;
 	BeginSessionOperation(RequestId, EServerOperation::Host, Settings.ConnectionType);
 	ActiveProvider = Settings.ConnectionType == EServerConnectionType::Direct ? NAME_None : Provider;
@@ -275,8 +316,7 @@ void UServerSubsystem::StartServer(const FServerHostSettings& Settings)
 	OnlineSettings.bIsLANMatch = Settings.ConnectionType == EServerConnectionType::LAN;
 	OnlineSettings.bUsesPresence = Settings.ConnectionType == EServerConnectionType::Online;
 	OnlineSettings.bUseLobbiesIfAvailable = OnlineSettings.bUsesPresence;
-	OnlineSettings.bAllowJoinViaPresence = OnlineSettings.bUsesPresence;
-	OnlineSettings.bShouldAdvertise = Settings.bPubliclyListed;
+	ApplyHostVisibility(Settings, OnlineSettings);
 	OnlineSettings.bAllowJoinInProgress = true;
 	OnlineSettings.NumPublicConnections = Settings.MaxPlayers;
 	OnlineSettings.Set(SERVER_NAME, Settings.ServerName, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
@@ -292,6 +332,17 @@ void UServerSubsystem::HostLANSession()
 
 	Settings.ServerName = ServerName;
 	StartServer(Settings);
+}
+
+void UServerSubsystem::ApplyHostVisibility(const FServerHostSettings& Settings, FOnlineSessionSettings& OnlineSettings) const
+{
+	const EServerVisibility Visibility = Settings.Visibility == EServerVisibility::Public && !Settings.bPubliclyListed
+		? EServerVisibility::Private : Settings.Visibility;
+	const bool bOnline = Settings.ConnectionType == EServerConnectionType::Online;
+	OnlineSettings.bShouldAdvertise = Visibility != EServerVisibility::Private;
+	OnlineSettings.bAllowInvites = bOnline;
+	OnlineSettings.bAllowJoinViaPresence = bOnline && Visibility == EServerVisibility::Public;
+	OnlineSettings.bAllowJoinViaPresenceFriendsOnly = bOnline && Visibility == EServerVisibility::FriendsOnly;
 }
 
 void UServerSubsystem::OnCreateSessionComplete(FName SessionName, bool bWasSuccessful, FGuid RequestId)
@@ -316,9 +367,12 @@ void UServerSubsystem::OnCreateSessionComplete(FName SessionName, bool bWasSucce
 	BeginSessionTravel(PendingMapURL);
 }
 
-//=====================LEAVING & RECOVERY=====================
+//==============================
+//======LEAVING & RECOVERY======
+//==============================
 void UServerSubsystem::LeaveSession()
 {
+	PendingInvite = nullptr;
 	bHostQueued = false;
 	bJoinQueued = false;
 	BeginLeave(EServerOperation::Leave);
@@ -326,6 +380,7 @@ void UServerSubsystem::LeaveSession()
 
 void UServerSubsystem::StopServer()
 {
+	PendingInvite = nullptr;
 	if (ServerState != EServerState::Hosting && !(ServerState == EServerState::Creating && ActiveOperation == EServerOperation::Host) && ServerState != EServerState::RecoveryFailed)
 	{
 		ReportFailure(FGuid::NewGuid(), EServerOperation::Stop, EServerError::InvalidRequest);
@@ -347,7 +402,7 @@ void UServerSubsystem::BeginLeave(EServerOperation Operation)
 
 		return;
 	}
-	StopLANDiscovery();
+	CancelSessionSearch();
 	if (CreateDelegateHandle.IsValid() || JoinDelegateHandle.IsValid())
 	{
 		// Create/join cannot be cancelled safely through IOnlineSession. Keep the
@@ -510,17 +565,12 @@ void UServerSubsystem::OnTravelFailure(UWorld* World, ETravelFailure::Type Failu
 	FailSessionOperation(EServerError::ConnectionFailed);
 }
 
-//===================================
-//=============SEARCHING=============
-//===================================
+//=====================
+//======SEARCHING======
+//=====================
 bool UServerSubsystem::IsSearchingForServers()
 {
 	return bSearchingForServers;
-}
-
-bool UServerSubsystem::IsLANDiscoveryActive() const
-{
-	return bLANDiscoveryActive;
 }
 
 EServerSearchState UServerSubsystem::GetSearchState() const
@@ -531,6 +581,21 @@ EServerSearchState UServerSubsystem::GetSearchState() const
 FServerOperationResult UServerSubsystem::GetLastSearchResult() const
 {
 	return LastSearchResult;
+}
+
+FServerSearchSettings UServerSubsystem::GetActiveSearchSettings() const
+{
+	return ActiveSearchSettings;
+}
+
+FServerSearchSettings UServerSubsystem::GetRequestedSearchSettings() const
+{
+	return RequestedSearchSettings;
+}
+
+void UServerSubsystem::SetRequestedSearchSettings(const FServerSearchSettings& Settings)
+{
+	RequestedSearchSettings = Settings;
 }
 
 int32 UServerSubsystem::GetNumOfServersFound()
@@ -545,6 +610,7 @@ const TArray<UServerBrowserSearchResult*>& UServerSubsystem::GetSearchResults() 
 
 void UServerSubsystem::FindSessions(const FServerSearchSettings& Settings)
 {
+	const EServerConnectionType ConnectionType = GetSearchConnectionType(Settings.SearchType);
 	const FGuid RequestId = FGuid::NewGuid();
 	IOnlineSessionPtr Interface;
 	ISocketSubsystem* Sockets;
@@ -554,14 +620,7 @@ void UServerSubsystem::FindSessions(const FServerSearchSettings& Settings)
 
 	if (bDeinitializing)
 		return;
-	if (Settings.ConnectionType == EServerConnectionType::Direct)
-	{
-		StopLANDiscovery();
-		ReportFailure(RequestId, EServerOperation::Search, EServerError::Unsupported);
-
-		return;
-	}
-	if (Settings.MaxResults < 1 || !FMath::IsFinite(Settings.TimeoutSeconds) || Settings.TimeoutSeconds < 1.0f)
+	if (!StaticEnum<EServerSearchType>()->IsValidEnumValue(static_cast<int64>(Settings.SearchType)) || Settings.MaxResults < 1 || !FMath::IsFinite(Settings.TimeoutSeconds) || Settings.TimeoutSeconds < 1.0f)
 	{
 		ReportFailure(RequestId, EServerOperation::Search, EServerError::InvalidRequest);
 
@@ -574,8 +633,6 @@ void UServerSubsystem::FindSessions(const FServerSearchSettings& Settings)
 		return;
 	}
 
-	if (Settings.ConnectionType == EServerConnectionType::Online)
-		bLANDiscoveryActive = false;
 	RequestedSearchSettings = Settings;
 	if (bSearchingForServers || bPublishingSearchResult)
 	{
@@ -585,7 +642,7 @@ void UServerSubsystem::FindSessions(const FServerSearchSettings& Settings)
 		return;
 	}
 
-	bModeChanged = Settings.ConnectionType != ActiveSearchSettings.ConnectionType;
+	bModeChanged = Settings.SearchType != ActiveSearchSettings.SearchType;
 	if (bModeChanged)
 	{
 		// Publish after installing search ownership so UI refresh requests coalesce.
@@ -594,8 +651,8 @@ void UServerSubsystem::FindSessions(const FServerSearchSettings& Settings)
 	}
 	if (!CanSearchSessions() || bSearchingForServers)
 		return;
-	SearchProvider = Settings.ConnectionType == EServerConnectionType::LAN ? FName(TEXT("NULL")) : GetDefault<UServerSettings>()->OnlineProvider;
-	Interface = ResolveSessionInterface(Settings.ConnectionType, SearchProvider);
+	SearchProvider = ConnectionType == EServerConnectionType::LAN ? FName(TEXT("NULL")) : GetDefault<UServerSettings>()->OnlineProvider;
+	Interface = ResolveSessionInterface(ConnectionType, SearchProvider);
 	ActiveSearchId = RequestId;
 	ActiveSearchSettings = Settings;
 	SearchStartedAt = FPlatformTime::Seconds();
@@ -603,7 +660,7 @@ void UServerSubsystem::FindSessions(const FServerSearchSettings& Settings)
 	PendingSearchError = EServerError::None;
 	SearchInterface = Interface;
 	SessionSearch = MakeShared<FOnlineSessionSearch>();
-	SessionSearch->bIsLanQuery = Settings.ConnectionType == EServerConnectionType::LAN;
+	SessionSearch->bIsLanQuery = ConnectionType == EServerConnectionType::LAN;
 	if (!SessionSearch->bIsLanQuery)
 		SessionSearch->QuerySettings.Set(SEARCH_LOBBIES, true, EOnlineComparisonOp::Equals);
 	SessionSearch->MaxSearchResults = Settings.MaxResults;
@@ -620,7 +677,7 @@ void UServerSubsystem::FindSessions(const FServerSearchSettings& Settings)
 
 		return;
 	}
-	if (Settings.ConnectionType == EServerConnectionType::Online && !IsOnlineUserReady(SearchProvider))
+	if (ConnectionType == EServerConnectionType::Online && !IsOnlineUserReady(SearchProvider))
 	{
 		CompleteSearch(RequestId, EServerError::NotLoggedIn);
 
@@ -633,6 +690,18 @@ void UServerSubsystem::FindSessions(const FServerSearchSettings& Settings)
 		return;
 	}
 
+	if (Settings.SearchType == EServerSearchType::Friends)
+	{
+		IOnlineSubsystem* Online = Online::GetSubsystem(GetWorld(), SearchProvider);
+		IOnlineFriendsPtr Friends = Online ? Online->GetFriendsInterface() : nullptr;
+		bReadingFriends = true;
+		if (!Friends.IsValid() || !Friends->ReadFriendsList(0, EFriendsLists::ToString(EFriendsLists::Default), FOnReadFriendsListComplete::CreateUObject(this, &UServerSubsystem::OnFriendsRead, RequestId)))
+		{
+			if (ActiveSearchId == RequestId)
+				CompleteSearch(RequestId, EServerError::SearchFailed);
+		}
+		return;
+	}
 	FindDelegateHandle = Interface->AddOnFindSessionsCompleteDelegate_Handle(FOnFindSessionsCompleteDelegate::CreateUObject(this, &UServerSubsystem::OnFindSessionsComplete, RequestId));
 	Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
 	if (Sockets)
@@ -654,50 +723,13 @@ void UServerSubsystem::RefreshSessions()
 
 void UServerSubsystem::CancelSessionSearch()
 {
-	StopLANDiscovery();
-}
-
-void UServerSubsystem::StartLANDiscovery()
-{
-	FServerSearchSettings Settings = GetDefault<UServerSettings>()->LANSearch;
-
-	if (bDeinitializing)
-		return;
-	if (!CanSearchSessions())
-	{
-		ReportFailure(FGuid::NewGuid(), EServerOperation::Search, EServerError::OperationInProgress);
-
-		return;
-	}
-	Settings.ConnectionType = EServerConnectionType::LAN;
-	if (Settings.MaxResults < 1 || !FMath::IsFinite(Settings.TimeoutSeconds) || Settings.TimeoutSeconds < 1.0f)
-	{
-		ReportFailure(FGuid::NewGuid(), EServerOperation::Search, EServerError::InvalidRequest);
-
-		return;
-	}
-	bLANDiscoveryActive = true;
-	ConsecutiveSearchFailures = 0;
-	FindSessions(Settings);
-}
-
-void UServerSubsystem::StopLANDiscovery()
-{
-	bLANDiscoveryActive = false;
 	bRefreshPending = false;
-	NextSearchAt = 0.0;
 	CancelActiveSearch(EServerError::Cancelled);
 }
 
-void UServerSubsystem::FindLANSessions()
-{
-	FServerSearchSettings Settings = GetDefault<UServerSettings>()->LANSearch;
-
-	Settings.ConnectionType = EServerConnectionType::LAN;
-	FindSessions(Settings);
-}
-
-//=====================JOINING=====================
+//===================
+//======JOINING======
+//===================
 void UServerSubsystem::JoinSession(const FServerJoinRequest& Request)
 {
 	const FGuid RequestId = FGuid::NewGuid();
@@ -742,7 +774,7 @@ void UServerSubsystem::JoinSession(const FServerJoinRequest& Request)
 
 		return;
 	}
-	StopLANDiscovery();
+	CancelSessionSearch();
 	if (bSearchingForServers || ServerState != EServerState::Idle)
 	{
 		ReportFailure(RequestId, EServerOperation::Join, EServerError::OperationInProgress);
@@ -865,7 +897,141 @@ void UServerSubsystem::OnJoinSessionComplete(FName SessionName, EOnJoinSessionCo
 	BeginSessionTravel(Address);
 }
 
-//=====================DISCOVERY CALLBACKS=====================
+//==================
+//======SOCIAL======
+//==================
+bool UServerSubsystem::ShowSteamInviteUI()
+{
+	if (bDeinitializing || ActiveProvider != FName(TEXT("STEAM")) ||
+		(ServerState != EServerState::Hosting && ServerState != EServerState::Connected) ||
+		!SessionInterface.IsValid() || !SessionInterface->GetNamedSession(NAME_GameSession))
+		return false;
+	IOnlineSubsystem* Online = Online::GetSubsystem(GetWorld(), FName(TEXT("STEAM")));
+	IOnlineExternalUIPtr UI = Online ? Online->GetExternalUIInterface() : nullptr;
+	return UI.IsValid() && UI->ShowInviteUI(0, NAME_GameSession);
+}
+
+void UServerSubsystem::BindSteamInvites()
+{
+	if (bDeinitializing || SocialInterface.IsValid())
+		return;
+	SocialInterface = ResolveSessionInterface(EServerConnectionType::Online);
+	if (SocialInterface.IsValid())
+	{
+		InviteAcceptedHandle = SocialInterface->AddOnSessionUserInviteAcceptedDelegate_Handle(FOnSessionUserInviteAcceptedDelegate::CreateUObject(this, &UServerSubsystem::OnSteamInviteAccepted));
+		IOnlineSubsystem* Online = Online::GetSubsystem(GetWorld(), FName(TEXT("STEAM")));
+		SocialUI = Online ? Online->GetExternalUIInterface() : nullptr;
+		if (SocialUI.IsValid())
+			OverlayHandle = SocialUI->AddOnExternalUIChangeDelegate_Handle(FOnExternalUIChangeDelegate::CreateUObject(this, &UServerSubsystem::OnSteamOverlayChanged));
+	}
+}
+
+void UServerSubsystem::OnSteamOverlayChanged(bool bOpen)
+{
+	bSteamOverlayOpen = bOpen;
+	// Steam resolves accepted invites using its single search slot.
+	if (bOpen)
+		CancelSessionSearch();
+}
+
+void UServerSubsystem::OnSteamInviteAccepted(bool bWasSuccessful, int32 LocalUserNum, FUniqueNetIdPtr UserId, const FOnlineSessionSearchResult& Result)
+{
+	if (bDeinitializing || LocalUserNum != 0)
+		return;
+	IOnlineSubsystem* Online = Online::GetSubsystem(GetWorld(), FName(TEXT("STEAM")));
+	IOnlineIdentityPtr Identity = Online ? Online->GetIdentityInterface() : nullptr;
+	const FUniqueNetIdPtr LocalId = Identity.IsValid() ? Identity->GetUniquePlayerId(0) : nullptr;
+	if (!bWasSuccessful || !Result.IsValid() || !LocalId.IsValid() || !UserId.IsValid() || *LocalId != *UserId)
+	{
+		ReportFailure(FGuid::NewGuid(), EServerOperation::Join, EServerError::InvalidRequest);
+		return;
+	}
+	const FNamedOnlineSession* Current = SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
+	if (Current && Current->GetSessionIdStr() == Result.GetSessionIdStr())
+		return;
+	PendingInvite = NewObject<UServerBrowserSearchResult>(this);
+	PendingInvite->InitOnlineResult(Result);
+	PendingInvite->ProviderName = TEXT("STEAM");
+	PendingInvite->ConnectionType = EServerConnectionType::Online;
+	// Steam's parsed lobby results may omit the local-only lobby preference flag.
+	PendingInvite->SearchResult.Session.SessionSettings.bUseLobbiesIfAvailable = Result.Session.SessionSettings.bUsesPresence;
+	// Accepting an invite supersedes any older destination queued behind a leave.
+	bHostQueued = false;
+	bJoinQueued = false;
+	QueuedJoinRequest.Server = nullptr;
+	CancelSessionSearch();
+}
+
+void UServerSubsystem::OnFriendsRead(int32 LocalUserNum, bool bWasSuccessful, const FString& ListName, const FString& Error, FGuid RequestId)
+{
+	if (bDeinitializing || RequestId != ActiveSearchId || !bReadingFriends)
+		return;
+	bReadingFriends = false;
+	if (PendingSearchError != EServerError::None)
+	{
+		CompleteSearch(RequestId, PendingSearchError);
+		return;
+	}
+	IOnlineSubsystem* Online = Online::GetSubsystem(GetWorld(), SearchProvider);
+	IOnlineFriendsPtr Friends = Online ? Online->GetFriendsInterface() : nullptr;
+	TArray<TSharedRef<FOnlineFriend>> List;
+	if (!bWasSuccessful || !Friends.IsValid() || !Friends->GetFriendsList(LocalUserNum, ListName, List))
+	{
+		CompleteSearch(RequestId, EServerError::SearchFailed);
+		return;
+	}
+	for (const TSharedRef<FOnlineFriend>& Friend : List)
+	{
+		if (Friend->GetPresence().bIsPlayingThisGame)
+			FriendsToSearch.Add(Friend->GetUserId());
+	}
+}
+
+void UServerSubsystem::OnFriendSessionFound(int32 LocalUserNum, bool bWasSuccessful, const TArray<FOnlineSessionSearchResult>& Results, FGuid RequestId)
+{
+	if (bDeinitializing || RequestId != ActiveSearchId || !bFriendQueryPending || LocalUserNum != 0)
+		return;
+	bFriendQueryPending = false;
+	SearchInterface->ClearOnFindFriendSessionCompleteDelegate_Handle(0, FindFriendHandle);
+	FindFriendHandle.Reset();
+	if (PendingSearchError != EServerError::None)
+	{
+		CompleteSearch(RequestId, PendingSearchError);
+		return;
+	}
+	if (bWasSuccessful && SessionSearch.IsValid())
+	{
+		SessionSearch->SearchResults = Results;
+		// A friend's private lobby can expose metadata without permitting an uninvited join.
+		SessionSearch->SearchResults.RemoveAll([](const FOnlineSessionSearchResult& Result) { return !Result.Session.SessionSettings.bShouldAdvertise; });
+		for (FOnlineSessionSearchResult& Result : SessionSearch->SearchResults)
+			Result.Session.SessionSettings.bUseLobbiesIfAvailable = Result.Session.SessionSettings.bUsesPresence;
+		MergeSearchResults(FPlatformTime::Seconds());
+		SessionSearch->SearchResults.Reset();
+		OnSearchResultsUpdated.Broadcast();
+	}
+}
+
+void UServerSubsystem::TickFriendsSearch()
+{
+	if (!bSearchingForServers || ActiveSearchSettings.SearchType != EServerSearchType::Friends || bReadingFriends || bFriendQueryPending)
+		return;
+	if (PendingSearchError != EServerError::None || NextFriendIndex >= FriendsToSearch.Num())
+	{
+		CompleteSearch(ActiveSearchId, PendingSearchError);
+		return;
+	}
+	const FGuid RequestId = ActiveSearchId;
+	bFriendQueryPending = true;
+	FindFriendHandle = SearchInterface->AddOnFindFriendSessionCompleteDelegate_Handle(0, FOnFindFriendSessionCompleteDelegate::CreateUObject(this, &UServerSubsystem::OnFriendSessionFound, RequestId));
+	const FUniqueNetIdRef Friend = FriendsToSearch[NextFriendIndex++];
+	if (!SearchInterface->FindFriendSession(0, *Friend) && ActiveSearchId == RequestId && bFriendQueryPending)
+		OnFriendSessionFound(0, false, TArray<FOnlineSessionSearchResult>(), RequestId);
+}
+
+//===============================
+//======DISCOVERY CALLBACKS======
+//===============================
 void UServerSubsystem::OnFindSessionsComplete(bool bWasSuccessful, FGuid RequestId)
 {
 	if (bDeinitializing || RequestId != ActiveSearchId || !bSearchingForServers)
@@ -889,6 +1055,14 @@ void UServerSubsystem::CancelActiveSearch(EServerError Reason)
 	if (!bSearchingForServers || SearchState == EServerSearchState::Cancelling)
 		return;
 	PendingSearchError = Reason;
+	if (ActiveSearchSettings.SearchType == EServerSearchType::Friends)
+	{
+		// Friend queries cannot safely be overlapped with a new Steam search.
+		SetSearchState(EServerSearchState::Cancelling);
+		if (!bReadingFriends && !bFriendQueryPending)
+			CompleteSearch(RequestId, Reason);
+		return;
+	}
 	if (!SearchInterface.IsValid() || !SessionSearch.IsValid() || SessionSearch->SearchState != EOnlineAsyncTaskState::InProgress)
 	{
 		CompleteSearch(RequestId, Reason);
@@ -906,19 +1080,14 @@ void UServerSubsystem::CancelActiveSearch(EServerError Reason)
 void UServerSubsystem::CompleteSearch(FGuid RequestId, EServerError Error)
 {
 	const double Now = FPlatformTime::Seconds();
-	const UServerSettings* Settings = GetDefault<UServerSettings>();
 	const FServerOperationResult Result = MakeOperationResult(RequestId, EServerOperation::Search, Error);
 	const int32 Received = SessionSearch.IsValid() ? SessionSearch->SearchResults.Num() : 0;
-	float RetryDelay;
 
 	if (bDeinitializing || RequestId != ActiveSearchId || !bSearchingForServers)
 		return;
 	AgeSearchResults(Now);
 	if (Error == EServerError::None)
 		MergeSearchResults(Now);
-	ConsecutiveSearchFailures = Error == EServerError::None ? 0 : FMath::Min(ConsecutiveSearchFailures + 1, 8);
-	RetryDelay = FMath::Max(0.1f, Settings->RefreshInterval) * FMath::Pow(2.0f, static_cast<float>(ConsecutiveSearchFailures));
-	NextSearchAt = Now + FMath::Min(RetryDelay, FMath::Max(1.0f, Settings->MaximumRetryInterval));
 	UE_LOG(LogServerSubsystem, Log, TEXT("Session search %s finished: status=%d, received=%d, cached=%d, elapsed=%.2fs"), *RequestId.ToString(), static_cast<int32>(Error), Received, SearchResults.Num(), Now - SearchStartedAt);
 
 	// Release first. UI events can stop discovery or request a coalesced refresh safely.
@@ -939,8 +1108,14 @@ void UServerSubsystem::ReleaseSearch()
 	{
 		SearchInterface->ClearOnFindSessionsCompleteDelegate_Handle(FindDelegateHandle);
 		SearchInterface->ClearOnCancelFindSessionsCompleteDelegate_Handle(CancelFindDelegateHandle);
+		SearchInterface->ClearOnFindFriendSessionCompleteDelegate_Handle(0, FindFriendHandle);
 	}
 	FindDelegateHandle.Reset();
+	FindFriendHandle.Reset();
+	FriendsToSearch.Reset();
+	NextFriendIndex = 0;
+	bFriendQueryPending = false;
+	bReadingFriends = false;
 	CancelFindDelegateHandle.Reset();
 	SearchInterface.Reset();
 	SessionSearch.Reset();
@@ -963,7 +1138,7 @@ void UServerSubsystem::MergeSearchResults(double Now)
 			continue;
 		for (UServerBrowserSearchResult* Existing : SearchResults)
 		{
-			if (Existing && Existing->ServerId == Id && Existing->ProviderName == SearchProvider && Existing->ConnectionType == ActiveSearchSettings.ConnectionType)
+			if (Existing && Existing->ServerId == Id && Existing->ProviderName == SearchProvider && Existing->ConnectionType == GetSearchConnectionType(ActiveSearchSettings.SearchType))
 			{
 				Entry = Existing;
 				break;
@@ -978,7 +1153,7 @@ void UServerSubsystem::MergeSearchResults(double Now)
 		}
 		Entry->InitOnlineResult(Result);
 		Entry->ProviderName = SearchProvider;
-		Entry->ConnectionType = ActiveSearchSettings.ConnectionType;
+		Entry->ConnectionType = GetSearchConnectionType(ActiveSearchSettings.SearchType);
 		Entry->LastSeenAt = Now;
 	}
 }
@@ -993,6 +1168,8 @@ bool UServerSubsystem::AgeSearchResults(double Now)
 	for (int32 Index = SearchResults.Num() - 1; Index >= 0; --Index)
 	{
 		UServerBrowserSearchResult* Entry = SearchResults[Index];
+		if (Entry && (Entry == PendingInvite || (bJoinQueued && Entry == QueuedJoinRequest.Server)))
+			continue;
 		const float Age = Entry ? static_cast<float>(FMath::Max(0.0, Now - Entry->LastSeenAt)) : ExpireAfter;
 
 		if (!Entry || Age >= ExpireAfter)
@@ -1023,6 +1200,17 @@ bool UServerSubsystem::TickDiscovery(float DeltaSeconds)
 
 	if (bDeinitializing)
 		return false;
+	BindSteamInvites();
+	if (PendingInvite && Player && World && World->HasBegunPlay() && !World->bIsTearingDown && !bSearchingForServers &&
+		(ServerState == EServerState::Idle || ServerState == EServerState::Hosting || ServerState == EServerState::Connected))
+	{
+		FServerJoinRequest Request;
+		Request.ConnectionType = EServerConnectionType::Online;
+		Request.Server = PendingInvite;
+		SearchResults.AddUnique(PendingInvite);
+		PendingInvite = nullptr;
+		JoinSession(Request);
+	}
 	if (ServerState == EServerState::TravelPending && World && World != TravelSourceWorld.Get() && World->HasBegunPlay())
 	{
 		// A pending connection is not success: wait for the destination world and
@@ -1085,13 +1273,14 @@ bool UServerSubsystem::TickDiscovery(float DeltaSeconds)
 			QueuedJoinRequest.Server = nullptr;
 		}
 	}
-	if ((bLANDiscoveryActive || bSearchingForServers || bRefreshPending) && !CanSearchSessions())
-		StopLANDiscovery();
+	if ((bSearchingForServers || bRefreshPending) && !CanSearchSessions())
+		CancelSessionSearch();
 	if (bSearchingForServers && SearchState == EServerSearchState::Searching && Now - SearchStartedAt >= ActiveSearchSettings.TimeoutSeconds)
 		CancelActiveSearch(EServerError::TimedOut);
+	TickFriendsSearch();
 	if (AgeSearchResults(Now))
 		OnSearchResultsUpdated.Broadcast();
-	if (!bSearchingForServers && !bPublishingSearchResult && (bRefreshPending || (bLANDiscoveryActive && Now >= NextSearchAt)))
+	if (!bSearchingForServers && !bPublishingSearchResult && bRefreshPending)
 		RefreshSessions();
 	if (bServerStateDirty)
 	{
@@ -1105,12 +1294,12 @@ bool UServerSubsystem::TickDiscovery(float DeltaSeconds)
 void UServerSubsystem::OnWorldTearDown(UWorld* World)
 {
 	if (World && World->GetGameInstance() == GetGameInstance())
-		StopLANDiscovery();
+		CancelSessionSearch();
 }
 
-//===========================
-//=========UTILITIES=========
-//===========================
+//=====================
+//======UTILITIES======
+//=====================
 bool UServerSubsystem::IsServer()
 {
 	return GetWorld() && GetWorld()->GetNetMode() < NM_Client;
@@ -1135,7 +1324,12 @@ bool UServerSubsystem::CanSearchSessions() const
 {
 	const UWorld* World = GetWorld();
 
-	return !bDeinitializing && ServerState == EServerState::Idle && World && !World->bIsTearingDown && World->GetNetMode() == NM_Standalone;
+	return !bDeinitializing && !bSteamOverlayOpen && !PendingInvite && ServerState == EServerState::Idle && World && !World->bIsTearingDown && World->GetNetMode() == NM_Standalone;
+}
+
+EServerConnectionType UServerSubsystem::GetSearchConnectionType(EServerSearchType SearchType) const
+{
+	return SearchType == EServerSearchType::LAN ? EServerConnectionType::LAN : EServerConnectionType::Online;
 }
 
 IOnlineSessionPtr UServerSubsystem::ResolveSessionInterface(EServerConnectionType Type, FName Provider) const

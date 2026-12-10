@@ -3,7 +3,11 @@
 
 #include "UI/Components/Lists/ServerSearchResultsList.h"
 #include "Subsystems/ServerSubsystem.h"
+#include "Engine/GameInstance.h"
 
+//=====================
+//======LIFECYCLE======
+//=====================
 UServerSearchResultsList::UServerSearchResultsList(const FObjectInitializer& ObjectInitializer)
 	:Super(ObjectInitializer)
 {
@@ -12,6 +16,7 @@ UServerSearchResultsList::UServerSearchResultsList(const FObjectInitializer& Obj
 
 void UServerSearchResultsList::NativeConstruct()
 {
+	Super::NativeConstruct();
 	if(!GetGameInstance())
 		return;
 
@@ -19,14 +24,30 @@ void UServerSearchResultsList::NativeConstruct()
 	{
 		if (UServerSubsystem* SSS = GetGameInstance()->GetSubsystem<UServerSubsystem>())
 		{
-			SSS->OnSearchResultsUpdated.AddDynamic(this, &UServerSearchResultsList::NativeOnSearchResultsUpdated);
+			SSS->OnSearchResultsUpdated.AddUniqueDynamic(this, &UServerSearchResultsList::NativeOnSearchResultsUpdated);
+			NativeOnSearchResultsUpdated();
 		}
 	}	
 }
 
+void UServerSearchResultsList::NativeDestruct()
+{
+	if (UGameInstance* Instance = GetGameInstance())
+	{
+		if (UServerSubsystem* Server = Instance->GetSubsystem<UServerSubsystem>())
+			Server->OnSearchResultsUpdated.RemoveDynamic(this, &UServerSearchResultsList::NativeOnSearchResultsUpdated);
+	}
+	SearchResults.Reset();
+	Super::NativeDestruct();
+}
+
+//===================
+//======RESULTS======
+//===================
 void UServerSearchResultsList::NativeOnSearchResultsUpdated()
 {
-	if (UServerSubsystem* SSS = GetGameInstance()->GetSubsystem<UServerSubsystem>())
+	SearchResults.Reset();
+	if (UServerSubsystem* SSS = GetGameInstance() ? GetGameInstance()->GetSubsystem<UServerSubsystem>() : nullptr)
 	{
 		SearchResults = SSS->GetSearchResults();
 	}
