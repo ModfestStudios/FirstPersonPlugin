@@ -45,7 +45,7 @@ public:
 
 public:
 	UPROPERTY(EditAnywhere, Category = "Inventory Item")
-		EItemSize Size;
+		EItemSize Size = EItemSize::Small;
 	UPROPERTY(EditAnywhere, Category = "Inventory Item")
 		EItemCondition Condition = EItemCondition::Prestine;
 
@@ -66,6 +66,10 @@ private:
     UPROPERTY(ReplicatedUsing=OnRep_ItemPresence)
         class UInventoryAttachmentComponent* AttachmentSlot = nullptr;
 public:
+	/** Local adjustment applied before the equipped slot's attachment transform. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipping/Unequipping|Attachment")
+		FTransform AttachmentOffset = FTransform::Identity;
+
 	/*automatically equips this item when picked up or spawned into inventory*/
 	UPROPERTY(EditAnywhere, Category = "Equipping/Unequipping")
 		bool bAutoEquip = false;

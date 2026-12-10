@@ -6,10 +6,16 @@
 #include "Components/InventoryItemComponent.h"
 #include "Components/InventoryManagerComponent.h"
 #include "Subsystems/InventorySubsystem.h"
+#include "UI/InventoryDropHelpers.h"
 
 void UInventoryItemList::NativeConstruct()
 {
     Super::NativeConstruct();
+}
+
+bool UInventoryItemList::NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation)
+{
+    return bListItemsInVicinity ? InventoryDropHelpers::Drop(this, InOperation) : InventoryDropHelpers::Store(this, InventoryManager, InOperation);
 }
 
 void UInventoryItemList::SetInventoryManagerComponent(UInventoryManagerComponent* NewInventoryManager, bool bSetListVicinityItems)
@@ -17,30 +23,21 @@ void UInventoryItemList::SetInventoryManagerComponent(UInventoryManagerComponent
     if (InventoryManager == NewInventoryManager && bListItemsInVicinity == bSetListVicinityItems)
         return;
 
-    bListItemsInVicinity = bSetListVicinityItems;
-    
-    
-
-    /*if we're already bound to an inventory manager, cleanup references*/
-    if (InventoryManager)
+    if (IsValid(InventoryManager))
     {
         InventoryManager->OnInventoryUpdated.RemoveDynamic(this, &UInventoryItemList::OnInventoryItemListUpdated);
+        InventoryManager->OnInventoryItemsInVicinityUpdated.RemoveDynamic(this, &UInventoryItemList::OnInventoryItemListUpdated);
     }
-
-    if (NewInventoryManager)
-    {        
-        /*set the new reference*/
-        InventoryManager = NewInventoryManager;
-
-        /*bind event to the appropriate source*/
+    InventoryManager = NewInventoryManager;
+    bListItemsInVicinity = bSetListVicinityItems;
+    if (IsValid(InventoryManager))
+    {
         if (bListItemsInVicinity)
             InventoryManager->OnInventoryItemsInVicinityUpdated.AddUniqueDynamic(this, &UInventoryItemList::OnInventoryItemListUpdated);
         else
-            InventoryManager->OnInventoryUpdated.AddUniqueDynamic(this, &UInventoryItemList::OnInventoryItemListUpdated);          
-
-        /*call the first update*/
-        OnInventoryItemListUpdated();
-    }    
+            InventoryManager->OnInventoryUpdated.AddUniqueDynamic(this, &UInventoryItemList::OnInventoryItemListUpdated);
+    }
+    OnInventoryItemListUpdated();
 }
 
 void UInventoryItemList::OnInventoryItemListUpdated()
@@ -55,7 +52,7 @@ void UInventoryItemList::OnInventoryItemListUpdated()
     InventorySlots.Empty();
 
     /*populate the slots from surrounding items*/
-    if (bListItemsInVicinity)
+    if (IsValid(InventoryManager) && bListItemsInVicinity)
     {
         if (UInventorySubsystem* ISS = GetWorld()->GetSubsystem<UInventorySubsystem>())
         {
@@ -63,7 +60,7 @@ void UInventoryItemList::OnInventoryItemListUpdated()
         }
     }
     /*then we can just grab the slots directly*/
-    else
+    else if (IsValid(InventoryManager))
     {
         InventorySlots = InventoryManager->GetInventorySlots();
     }
@@ -90,3 +87,54 @@ const TArray<class UInventoryItemSlot*> UInventoryItemList::GetInventorySlotsOfS
     return ItemSlots;
 }
 
+
+//================ DRAG UTILITIES ================
+
+bool UInventoryItemList::IsDraggingInventoryItem() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem && Subsystem->IsDraggingInventoryItem();
+}
+
+AInventoryItem* UInventoryItemList::GetDraggedInventoryItem() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem ? Subsystem->GetDraggedInventoryItem() : nullptr;
+}
+
+UDragDropOperation* UInventoryItemList::GetInventoryDragOperation() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem ? Subsystem->GetInventoryDragOperation() : nullptr;
+}
+
+bool UInventoryItemList::IsDraggedItemCompatibleWithInventory(UInventoryManagerComponent* Inventory) const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem && Subsystem->IsDraggedItemCompatibleWithInventory(Inventory);
+}
+
+bool UInventoryItemList::IsDraggedItemCompatibleWithSelectedInventory() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem && Subsystem->IsDraggedItemCompatibleWithSelectedInventory();
+}
+
+bool UInventoryItemList::IsDraggedItemCompatibleWithDisplayedInventory() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return !bListItemsInVicinity && Subsystem && Subsystem->IsDraggedItemCompatibleWithInventory(InventoryManager);
+}
+
+bool UInventoryItemList::IsDraggedItemSize(EItemSize Size) const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem && Subsystem->IsDraggedItemSize(Size);
+}

@@ -145,6 +145,11 @@ void AFirstPersonPlayerState::SetCharacterInfo(ACharacterInfo* NewCharacterInfo)
 	CharacterInfo = NewCharacterInfo;
 }
 
+ACharacterInfo* AFirstPersonPlayerState::GetCharacterInfo() const
+{
+	return CharacterInfo;
+}
+
 AInventoryLoadout* AFirstPersonPlayerState::GetLoadout()
 {
 	return Loadout;

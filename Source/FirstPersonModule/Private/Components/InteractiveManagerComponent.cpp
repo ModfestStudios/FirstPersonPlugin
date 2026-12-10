@@ -2,6 +2,7 @@
 
 
 #include "Components/InteractiveManagerComponent.h"
+#include "Components/VitalsComponent.h"
 
 /*components*/
 #include "Components/InteractiveComponent.h"
@@ -95,6 +96,11 @@ UInteractiveComponent* UInteractiveManagerComponent::GetFocusedInteractive()
 
 void UInteractiveManagerComponent::StartInteraction(UInteractiveComponent* Interactive, UInteractiveAction* Action, const FInteractionContext& Context)
 {
+    if (AFirstPersonCharacter* Character = Cast<AFirstPersonCharacter>(GetOwner()))
+    {
+        if (Character->GetBodyReactionPhase() != ECharacterBodyPhase::Active || (Character->GetVitalsComponent() && Character->GetVitalsComponent()->GetLifeState() != ECharacterLifeState::Alive))
+            return;
+    }
     if (!IsValid(Interactive) || !IsValid(Action) || !GetOwner())
 		return;
 
@@ -175,6 +181,16 @@ void UInteractiveManagerComponent::EndInteractionPress()
     }
     else if (IsValid(ActiveAction) && !ActiveAction->IsA<UPickupAction>())
         StopInteraction(ActiveInteractive, ActiveAction, GetInteractionContext(ActiveInteractive, ActiveAction));
+}
+
+void UInteractiveManagerComponent::CancelAllInteractions()
+{
+    bInteractionInputDown = false;
+    bAwaitingPressClassification = false;
+    PressInteractive.Reset();
+    PressAction.Reset();
+    if (IsValid(ActiveInteractive) && IsValid(ActiveAction))
+        StopInteraction(ActiveInteractive, ActiveAction, ActiveContext);
 }
 
 void UInteractiveManagerComponent::StopInteraction(UInteractiveComponent* Interactive, UInteractiveAction* Action, const FInteractionContext& Context)

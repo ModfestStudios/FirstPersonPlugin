@@ -6,13 +6,76 @@
 #include "Combat.generated.h"
 
 
+
+/*The desired Target Type the AI sets*/
 UENUM(BlueprintType)
 enum class ESetTargetType : uint8
 {
-	ClosestThreat,
-	HighestThreat,
-	LowestThreat,
-	BlackboardKey
+    BehaviorComponentDecides,
+    BlackboardKey,
+    HighestScored,
+    LowestScored,
+    ShortestDistance,
+    GreatestDistance,
+    Random
+};
+
+UENUM(BlueprintType)
+enum class ESetTargetSubtype : uint8
+{
+    Target,
+    Threat
+};
+
+UENUM(BlueprintType)
+enum class ETargetSelectionMode : uint8
+{
+    First,
+    Random,
+    WeightedRandom
+};
+
+USTRUCT(BlueprintType)
+struct FIRSTPERSONMODULE_API FTargetSelectionSettings
+{
+    GENERATED_BODY()
+
+    /*selection*/
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Selection")
+    ESetTargetType Method = ESetTargetType::HighestScored;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Selection", meta = (EditCondition = "Method != ESetTargetType::BehaviorComponentDecides && Method != ESetTargetType::BlackboardKey", EditConditionHides))
+    ESetTargetSubtype Subtype = ESetTargetSubtype::Target;
+
+    /*candidate pool*/
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Selection", meta = (EditCondition = "Method != ESetTargetType::BehaviorComponentDecides && Method != ESetTargetType::BlackboardKey && Method != ESetTargetType::Random", EditConditionHides))
+    ETargetSelectionMode SelectionMode = ETargetSelectionMode::First;
+    // Zero includes all candidates; positive values take the first N after ranking and exclusion.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Selection", meta = (ClampMin = "0", DisplayAfter = "SelectionMode", EditCondition = "Method != ESetTargetType::BehaviorComponentDecides && Method != ESetTargetType::BlackboardKey && Method != ESetTargetType::Random && (SelectionMode == ETargetSelectionMode::Random || SelectionMode == ETargetSelectionMode::WeightedRandom)", EditConditionHides))
+    int32 CandidatePoolSize = 1;
+    // Weight = ((pool size - rank index) / pool size)^bias. Zero is uniform; larger values favor earlier ranks.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Selection", meta = (ToolTip = "Controls rank-based weighting within the candidate pool. 0 gives equal chances, 1 gives a linear preference, and higher values favor the top-ranked candidates more strongly. Chances are normalized to total 100%.", ClampMin = "0", ClampMax = "16", EditCondition = "Method != ESetTargetType::BehaviorComponentDecides && Method != ESetTargetType::BlackboardKey && Method != ESetTargetType::Random && SelectionMode == ETargetSelectionMode::WeightedRandom", EditConditionHides))
+    float WeightBias = 1.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Selection", meta = (EditCondition = "Method != ESetTargetType::BehaviorComponentDecides && Method != ESetTargetType::BlackboardKey", EditConditionHides))
+    bool bExcludeCurrentTarget = false;
+
+    //=====================================================================================
+    //=====================================FUNCTIONS=======================================
+    //=====================================================================================
+
+    /*selection*/
+    bool UsesSubtype() const;
+    FString Describe() const;
+};
+
+USTRUCT(BlueprintType)
+struct FTargetSelectionCandidate
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category = "Selection")
+    TObjectPtr<AActor> Actor = nullptr;
+    UPROPERTY(BlueprintReadOnly, Category = "Selection")
+    double ChancePercent = 0;
 };
 
 UENUM(BlueprintType)
@@ -96,7 +159,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, meta = (EditCondition = "AttackTiming == EAttackTiming::Timed", EditConditionHides))
 		float StartDelay = 0.0f;
 
-	UPROPERTY(EditDefaultsOnly)
+	UPROPERTY(EditDefaultsOnly, meta = (EditCondition = "AttackTiming == EAttackTiming::Timed", EditConditionHides))
 		float Duration = 0.35f;
 };
 
@@ -112,7 +175,19 @@ struct FActiveAttackVolume
 		bool bActivated = false;
 
 	UPROPERTY()
+		bool bEnded = false;
+
+	UPROPERTY()
 		float ActivationTime = -1.0f;
+};
+
+// Shared by an execution and its task; never stored on the attack asset.
+struct FAttackExecutionState
+{
+	bool bFinished = false;
+	bool bSucceeded = false;
+	TWeakObjectPtr<class UAnimInstance> AnimInstance;
+	int32 MontageInstanceID = INDEX_NONE;
 };
 
 USTRUCT(BlueprintType)
@@ -121,6 +196,8 @@ struct FActiveAttack
 	GENERATED_BODY()
 
 public:
+
+	TSharedPtr<FAttackExecutionState> Execution;
 
 	UPROPERTY()
 		AActor* Attacker = nullptr;
@@ -142,4 +219,7 @@ public:
 
 	UPROPERTY()
 		TSet<TWeakObjectPtr<AActor>> ActorsHit;
+
+	// Restore off-screen animation ticking after this montage execution ends.
+	uint8 PreviousVisibilityTickOption = 0;
 };

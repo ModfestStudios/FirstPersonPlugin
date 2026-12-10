@@ -6,6 +6,7 @@
 #include "Components/InventoryItemComponent.h"
 #include "Components/InventoryManagerComponent.h"
 #include "Components/PlayerInventoryManagerComponent.h"
+#include "UI/InventoryDropHelpers.h"
 
 /*subsystems*/
 #include "Subsystems/InventorySubsystem.h"
@@ -75,6 +76,11 @@ void UInventoryWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime
 }
 
 
+bool UInventoryWidget::NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation)
+{
+    return bAcceptVicinityDrops && InventoryDropHelpers::Drop(this, InOperation);
+}
+
 UInventoryManagerComponent* UInventoryWidget::GetInventoryManager()
 {
 	if(AFirstPersonCharacter* Character = GetOwningCharacter())
@@ -138,4 +144,41 @@ UInventorySubsystem* UInventoryWidget::GetInventorySubsystem()
 	
 	return CachedInventorySubsystem;
 	
+}
+
+//================ DRAG UTILITIES ================
+
+bool UInventoryWidget::IsDraggingInventoryItem() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem && Subsystem->IsDraggingInventoryItem();
+}
+
+AInventoryItem* UInventoryWidget::GetDraggedInventoryItem() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem ? Subsystem->GetDraggedInventoryItem() : nullptr;
+}
+
+UDragDropOperation* UInventoryWidget::GetInventoryDragOperation() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem ? Subsystem->GetInventoryDragOperation() : nullptr;
+}
+
+bool UInventoryWidget::IsDraggedItemCompatibleWithInventory(UInventoryManagerComponent* Inventory) const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem && Subsystem->IsDraggedItemCompatibleWithInventory(Inventory);
+}
+
+bool UInventoryWidget::IsDraggedItemCompatibleWithSelectedInventory() const
+{
+    UInventorySubsystem* Subsystem = GetWorld() ? GetWorld()->GetSubsystem<UInventorySubsystem>() : nullptr;
+
+    return Subsystem && Subsystem->IsDraggedItemCompatibleWithSelectedInventory();
 }

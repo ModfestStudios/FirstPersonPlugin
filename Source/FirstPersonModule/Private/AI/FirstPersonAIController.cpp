@@ -2,6 +2,7 @@
 
 
 #include "AI/FirstPersonAIController.h"
+#include "BehaviorTree/BlackboardComponent.h"
 
 /*character*/
 #include "Characters/FirstPersonCharacter.h"
@@ -57,7 +58,7 @@ bool AFirstPersonAIController::HasTarget()
 void AFirstPersonAIController::SetTarget(AActor* NewTarget)
 {
 	/*cancel if invalid*/
-	if (!IsValid(NewTarget))
+	if (NewTarget && !IsValid(NewTarget))
 		return;
 
 	/*mark our last known target*/
@@ -66,6 +67,15 @@ void AFirstPersonAIController::SetTarget(AActor* NewTarget)
 
 	/*set target to new one*/
 	CurrentTarget = NewTarget;
+
+    if (!TargetOutputKey.IsNone() && GetBlackboardComponent())
+        GetBlackboardComponent()->SetValueAsObject(TargetOutputKey, NewTarget);
+}
+
+void AFirstPersonAIController::SetTargetOutputKey(FName Key)
+{
+    // Changing direction/binding must not overwrite a previous output or a new Blackboard input.
+    TargetOutputKey = Key;
 }
 
 AActor* AFirstPersonAIController::GetTarget() const
@@ -105,6 +115,18 @@ AActor* AFirstPersonAIController::GetLowestThreat()
 
 
 	return nullptr;
+}
+
+TArray<AActor*> AFirstPersonAIController::GetThreats()
+{
+	return GetThreatsFiltered(FThreatFilter());
+}
+
+TArray<AActor*> AFirstPersonAIController::GetThreatsFiltered(const FThreatFilter& Filter)
+{
+	const UBehaviorComponent* Behavior = GetPawnBehaviorComponent();
+
+	return Behavior ? Behavior->GetThreatsFiltered(Filter) : TArray<AActor*>();
 }
 
 //====================

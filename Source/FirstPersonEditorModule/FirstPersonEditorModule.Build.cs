@@ -26,6 +26,11 @@ public class FirstPersonEditorModule : ModuleRules
 				"EditorStyle",
 				"UnrealEd",
 				"AssetTools",
+				"AIModule",
+				"BehaviorTreeEditor",
+				"AIGraph",
+				"GraphEditor",
+                "PhysicsCore",
 				"KismetCompiler",
 				"Kismet"  // Essential for Blueprint-related utilities
 			});

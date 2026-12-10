@@ -153,6 +153,7 @@ public:
         void BeginInteractionPress();
     UFUNCTION(BlueprintCallable, Category="Interactions|Input")
         void EndInteractionPress();
+    void CancelAllInteractions();
 	UFUNCTION()
 		virtual void StopInteraction(class UInteractiveComponent* Interactive, class UInteractiveAction* Action, const FInteractionContext& Context);
 

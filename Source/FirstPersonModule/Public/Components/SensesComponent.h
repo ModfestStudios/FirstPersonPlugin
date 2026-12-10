@@ -26,6 +26,12 @@ public:
 
 
 	/*visual details*/
+    UPROPERTY(BlueprintReadOnly, Category="Observation")
+    bool bHasObservedVitals = false;
+    UPROPERTY(BlueprintReadOnly, Category="Observation")
+    bool bObservedAlive = true;
+    UPROPERTY(BlueprintReadOnly, Category="Observation")
+    float ObservedHealthFraction = 1;
 	UPROPERTY(BlueprintReadOnly, Category = "Vision")
 		TObjectPtr<AActor> Actor = nullptr;
 	UPROPERTY(BlueprintReadOnly, Category = "Vision")
@@ -90,6 +96,10 @@ protected:
 	/*list of all actors we have sensed recently*/
 	UPROPERTY()
 		TMap<TWeakObjectPtr<AActor>,FSensesEvaluation> SensedActors;
+public:
+	// Eye origin; missing sockets fall back to the owner's root transform.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Senses|Vision")
+		FName EyeSocketName = NAME_None;
 
 
 
@@ -129,6 +139,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Senses")
 		FSensesEvaluation GetActorEvaluation(AActor* Actor) const;
 
+	/*Read-only copies of recorded observations for debug inspection.*/
+	TArray<FSensesEvaluation> GetSensesDebugEvaluations() const;
+
 	//UFUNCTION(BlueprintCallable, Category = "Senses")
 	//	TArray<FActorEvaluation> GetAllKnownActors();
 
@@ -165,4 +178,14 @@ public:
 public:
 	const TSet<AActor*>* GetActorsToEvaluate() const;
 	//TArray<AActor*> GetActorsToEvaluate();
+
+	// Spatial queries (do not modify observation memory)
+	UFUNCTION(BlueprintPure, Category = "Senses|Vision")
+		FTransform GetEyeTransform() const;
+	UFUNCTION(BlueprintPure, Category = "Senses|Spatial")
+		bool IsWithinDistance(AActor* ActorToCheck, float Distance) const;
+	UFUNCTION(BlueprintPure, Category = "Senses|Spatial")
+		bool IsWithinRange(AActor* ActorToCheck, float MinDistance, float MaxDistance) const;
+	UFUNCTION(BlueprintCallable, Category = "Senses|Vision")
+		bool HasLineOfSightOf(AActor* ActorToCheck) const;
 };

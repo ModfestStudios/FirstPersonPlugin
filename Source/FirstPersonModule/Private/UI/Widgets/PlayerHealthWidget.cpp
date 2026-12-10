@@ -80,16 +80,68 @@ float UPlayerHealthWidget::GetPlayerBloodLevel()
 	return GetOwningCharacter() ? GetOwningCharacter()->GetBloodLevel() : 0.0f;
 }
 
+//==================== HYDRATION ====================
 float UPlayerHealthWidget::GetPlayerHydrationLevel()
 {
-	return GetOwningCharacter() ? GetOwningCharacter()->GetHydrationLevel() : 0.0f;
+	const UVitalsComponent* Vitals = GetVitalsComponent();
+	float Value = 0.0f;
+
+	return Vitals && Vitals->TryGetVitalValue(EVitalType::Hydration, false, Value) ? Value : 0.0f;
 }
 
+float UPlayerHealthWidget::GetPlayerHydrationNormalized()
+{
+	const UVitalsComponent* Vitals = GetVitalsComponent();
+
+	return Vitals ? Vitals->GetHydrationNormalized() : 0.0f;
+}
+
+float UPlayerHealthWidget::GetPlayerHydrationPercent()
+{
+	const UVitalsComponent* Vitals = GetVitalsComponent();
+
+	return Vitals ? Vitals->GetHydrationPercent() : 0.0f;
+}
+
+//==================== ENERGY ====================
 float UPlayerHealthWidget::GetPlayerEnergyLevel()
 {
-	return GetOwningCharacter() ? GetOwningCharacter()->GetEnergyLevel() : 0.0f;
+	const UVitalsComponent* Vitals = GetVitalsComponent();
+	float Value = 0.0f;
+
+	return Vitals && Vitals->TryGetVitalValue(EVitalType::Energy, false, Value) ? Value : 0.0f;
 }
 
+float UPlayerHealthWidget::GetPlayerEnergyNormalized()
+{
+	const UVitalsComponent* Vitals = GetVitalsComponent();
+
+	return Vitals ? Vitals->GetEnergyNormalized() : 0.0f;
+}
+
+float UPlayerHealthWidget::GetPlayerEnergyPercent()
+{
+	const UVitalsComponent* Vitals = GetVitalsComponent();
+
+	return Vitals ? Vitals->GetEnergyPercent() : 0.0f;
+}
+
+//==================== DIGESTION ====================
+float UPlayerHealthWidget::GetPlayerStomachCapacityNormalized()
+{
+	const UVitalsComponent* Vitals = GetVitalsComponent();
+
+	return Vitals ? Vitals->GetStomachCapacityNormalized() : 0.0f;
+}
+
+float UPlayerHealthWidget::GetPlayerStomachCapacityPercent()
+{
+	const UVitalsComponent* Vitals = GetVitalsComponent();
+
+	return Vitals ? Vitals->GetStomachCapacityPercent() : 0.0f;
+}
+
+//==================== TEMPERATURE ====================
 float UPlayerHealthWidget::GetPlayerTemperature()
 {
 	return GetOwningCharacter() ? GetOwningCharacter()->GetTemperature() : 0.0f;

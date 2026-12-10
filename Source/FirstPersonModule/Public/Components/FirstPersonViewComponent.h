@@ -438,6 +438,7 @@ public:
 public:
 	UFUNCTION(BlueprintCallable, Category = "First Person View|Camera")
 		void AttachCameraToHead(bool bKeepRelativeDistance = false);
+    void RestoreCameraAfterReaction();
 
 	//UFUNCTION(BlueprintPure, Category = "Free Looking")
 	//	bool IsFreeLooking() { return bFreeLooking; };

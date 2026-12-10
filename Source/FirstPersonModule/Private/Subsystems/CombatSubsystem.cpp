@@ -4,6 +4,13 @@
 #include "Subsystems/CombatSubsystem.h"
 #include "Combat/Combat.h"
 #include "Combat/AttackAsset.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/Controller.h"
+#include "Kismet/GameplayStatics.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/Character.h"
 
 /*debug*/
 #include "DrawDebugHelpers.h"
@@ -12,6 +19,7 @@
 void UCombatSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	PruneAttackHistory();
 
 	/*process our remaining attacks*/
 	if(Attacks.Num() > 0)
@@ -76,16 +84,44 @@ void UCombatSubsystem::Tick(float DeltaTime)
 
 void UCombatSubsystem::ProcessAttacks(float DeltaTime)
 {
+	TArray<TFunction<void()>> PendingDamage;
+
+	if (GetWorld()->GetNetMode() == NM_Client)
+		return;
+
 	/*loop backwards so we can safely remove attacks*/
 	for (int32 AttackIndex = Attacks.Num() - 1; AttackIndex >= 0; --AttackIndex)
 	{
 		FActiveAttack& Attack = Attacks[AttackIndex];
 
-		/*safety check*/
-		if (!IsValid(Attack.AttackAsset) || !IsValid(Attack.Attacker))
+		if (Attack.Execution->bFinished)
 		{
 			RemoveAttack(AttackIndex);
 			continue;
+		}
+
+		/*safety check*/
+		if (!IsValid(Attack.AttackAsset) || !IsValid(Attack.Attacker) || !Attack.Attacker->HasAuthority())
+		{
+			RemoveAttack(AttackIndex);
+			continue;
+		}
+
+		if (Attack.Execution->MontageInstanceID != INDEX_NONE)
+		{
+			UAnimInstance* Anim = Attack.Execution->AnimInstance.Get();
+			FAnimMontageInstance* Instance = Anim ? Anim->GetMontageInstanceForID(Attack.Execution->MontageInstanceID) : nullptr;
+			const ACharacter* Character = Cast<ACharacter>(Attack.Attacker);
+
+			if (!Instance || !Character || !Character->GetMesh() || Character->GetMesh()->GetAnimInstance() != Anim)
+			{
+				RemoveAttack(AttackIndex);
+				continue;
+			}
+
+			// Stop tracing immediately during blend-out; callbacks decide success/interruption.
+			if (Instance->IsStopped())
+				continue;
 		}
 
 		Attack.ElapsedTime += DeltaTime;
@@ -99,6 +135,9 @@ void UCombatSubsystem::ProcessAttacks(float DeltaTime)
 		{
 			const FAttackHitVolume& Volume = ActiveVolume.Volume;
 
+			if (ActiveVolume.bEnded)
+				continue;
+
 			/*waiting for activation*/
 			if (!ActiveVolume.bActivated)
 			{
@@ -107,16 +146,17 @@ void UCombatSubsystem::ProcessAttacks(float DeltaTime)
 			}
 
 			const float StartTime = ActiveVolume.ActivationTime;
+			const bool bAnimEvent = Volume.AttackTiming == EAttackTiming::AnimEvent;
 			const float EndTime = StartTime + Volume.Duration;
 
 			/*volume still has lifetime remaining*/
-			if (Attack.ElapsedTime < EndTime)
+			if (bAnimEvent || Attack.ElapsedTime < EndTime)
 			{
 				bAttackFinished = false;
 			}
 
 			/*not currently inside this volume's active window*/
-			if (Attack.ElapsedTime < StartTime || Attack.ElapsedTime >= EndTime)
+			if (Attack.ElapsedTime < StartTime || (!bAnimEvent && Attack.ElapsedTime >= EndTime))
 			{
 				continue;
 			}
@@ -132,39 +172,225 @@ void UCombatSubsystem::ProcessAttacks(float DeltaTime)
 
 			TArray<AActor*> IgnoredActors;
 
-			const TArray<FHitResult> HitResults = PerformMeleeTrace(
-				SweepStart,
-				SweepDirection,
-				Volume.Range,
-				Volume.TraceShape,
-				Volume.ShapeExtent,
-				ShapeRotation,
-				Attacker,
-				IgnoredActors,
-				Attack.bDebugging
-			);
+			const TArray<FHitResult> HitResults = PerformMeleeTrace(SweepStart, SweepDirection, Volume.Range, Volume.TraceShape, Volume.ShapeExtent, ShapeRotation, Attacker, IgnoredActors, Attack.bDebugging);
 
-			/*process hits here*/
+			ProcessAttackHits(Attack, HitResults, SweepDirection, PendingDamage);
 		}
 
-		if (bAttackFinished)
+		// Montage attacks finish with the montage, even if all hit windows ended earlier.
+		if (Attack.Execution->MontageInstanceID == INDEX_NONE && bAttackFinished)
 		{
+			Attack.Execution->bFinished = true;
+			Attack.Execution->bSucceeded = true;
 			RemoveAttack(AttackIndex);
+		}
+	}
+
+	// Damage callbacks may start another attack or destroy an actor.
+	for (TFunction<void()>& ApplyDamage : PendingDamage)
+	{
+		ApplyDamage();
+	}
+}
+
+void UCombatSubsystem::ProcessAttackHits(FActiveAttack& Attack, const TArray<FHitResult>& Hits, const FVector& Direction, TArray<TFunction<void()>>& PendingDamage)
+{
+	const float Damage = FMath::Max(Attack.AttackAsset->DamageAmount, 0.0f);
+	const APawn* Pawn = Cast<APawn>(Attack.Attacker);
+	const TWeakObjectPtr<AActor> Causer = Attack.Attacker;
+	const TWeakObjectPtr<AController> Instigator = Pawn ? Pawn->GetController() : Attack.Attacker->GetInstigatorController();
+
+	if (!FMath::IsFinite(Damage) || Damage <= 0.0f)
+		return;
+
+	for (const FHitResult& Hit : Hits)
+	{
+		AActor* Actor = Hit.GetActor();
+
+		if (!IsValid(Actor) || Actor == Attack.Attacker || !Actor->CanBeDamaged() || Attack.ActorsHit.Contains(Actor))
+			continue;
+
+		const TWeakObjectPtr<AActor> Victim = Actor;
+		const auto DispatchDamage = [Victim, Causer, Instigator, Damage, Direction, Hit]()
+		{
+			if (Victim.IsValid() && Causer.IsValid() && Causer->HasAuthority())
+				UGameplayStatics::ApplyPointDamage(Victim.Get(), Damage, Direction, Hit, Instigator.Get(), Causer.Get(), nullptr);
+		};
+
+		Attack.ActorsHit.Add(Actor);
+		PendingDamage.Add(DispatchDamage);
+	}
+}
+
+void UCombatSubsystem::InitiateAttack(UAttackAsset* Attack, AActor* Attacker)
+{
+	StartAttack(Attack, Attacker);
+}
+
+void UCombatSubsystem::ActivateAttackVolume(AActor* Attacker, FName VolumeName)
+{
+	for (FActiveAttack& Attack : Attacks)
+	{
+		if (Attack.Attacker != Attacker || Attack.Execution->bFinished || VolumeName.IsNone())
+			continue;
+
+		for (FActiveAttackVolume& Volume : Attack.HitVolumes)
+		{
+			if (Volume.Volume.VolumeName == VolumeName && Volume.Volume.AttackTiming == EAttackTiming::AnimEvent && !Volume.bActivated && !Volume.bEnded)
+			{
+				Volume.bActivated = true;
+				Volume.ActivationTime = Attack.ElapsedTime;
+			}
 		}
 	}
 }
 
-void UCombatSubsystem::AddAttack(UAttackAsset* Attack, AActor* Attacker)
+TSharedPtr<FAttackExecutionState> UCombatSubsystem::StartAttack(UAttackAsset* Attack, AActor* Attacker)
 {
-	if (!Attack || !Attacker)
+	if (!IsValid(Attack) || !IsValid(Attacker) || !Attacker->HasAuthority() || GetWorld()->GetNetMode() == NM_Client)
+		return nullptr;
+
+	ACharacter* Character = Cast<ACharacter>(Attacker);
+	USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
+	UAnimInstance* Anim = Mesh ? Mesh->GetAnimInstance() : nullptr;
+	bool bRequiresMontage = false;
+
+	for (const FAttackHitVolume& Volume : Attack->HitVolumes)
+	{
+		if (Volume.AttackTiming == EAttackTiming::AnimEvent)
+		{
+			bRequiresMontage = true;
+
+			if (Volume.VolumeName.IsNone())
+				return nullptr;
+		}
+	}
+
+	if ((bRequiresMontage && !Attack->AttackAnimation) || (Attack->AttackAnimation && !Anim))
+		return nullptr;
+
+	if (Attack->AttackAnimation)
+	{
+		// Retire the prior montage execution before replacing its animation.
+		for (int32 Index = Attacks.Num() - 1; Index >= 0; --Index)
+		{
+			if (Attacks[Index].Attacker == Attacker && Attacks[Index].Execution->MontageInstanceID != INDEX_NONE)
+				CancelAttack(Attacks[Index].Execution);
+		}
+
+		if (Anim->Montage_Play(Attack->AttackAnimation) <= 0.0f)
+			return nullptr;
+	}
+
+	TSharedPtr<FAttackExecutionState> Execution = AddAttack(Attack, Attacker);
+
+	if (Attack->AttackAnimation)
+	{
+		FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Attack->AttackAnimation);
+
+		if (!Instance)
+		{
+			CancelAttack(Execution);
+			return nullptr;
+		}
+
+		const TWeakPtr<FAttackExecutionState> WeakExecution = Execution;
+		const auto OnEnded = [WeakExecution](UAnimMontage* Montage, bool bInterrupted)
+		{
+			if (const TSharedPtr<FAttackExecutionState> State = WeakExecution.Pin())
+			{
+				if (!State->bFinished)
+				{
+					State->bFinished = true;
+					State->bSucceeded = !bInterrupted;
+				}
+			}
+		};
+		const auto OnBlendingOut = [WeakExecution](UAnimMontage* Montage, bool bInterrupted)
+		{
+			if (bInterrupted)
+			{
+				if (const TSharedPtr<FAttackExecutionState> State = WeakExecution.Pin())
+				{
+					State->bFinished = true;
+					State->bSucceeded = false;
+				}
+			}
+		};
+
+		Execution->AnimInstance = Anim;
+		Execution->MontageInstanceID = Instance->GetInstanceID();
+		Instance->OnMontageEnded.BindLambda(OnEnded);
+		Instance->OnMontageBlendingOutStarted.BindLambda(OnBlendingOut);
+		Attacks.Last().PreviousVisibilityTickOption = static_cast<uint8>(Mesh->VisibilityBasedAnimTickOption);
+		Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	}
+
+	return Execution;
+}
+
+void UCombatSubsystem::CancelAttack(const TSharedPtr<FAttackExecutionState>& Execution)
+{
+	// Copy the handle before removing an array entry that may own the caller's reference.
+	const TSharedPtr<FAttackExecutionState> State = Execution;
+
+	if (!State.IsValid())
 		return;
 
+	State->bFinished = true;
+	State->bSucceeded = false;
+
+	if (UAnimInstance* Anim = State->AnimInstance.Get())
+	{
+		if (FAnimMontageInstance* Instance = Anim->GetMontageInstanceForID(State->MontageInstanceID))
+			Instance->Stop(FAlphaBlend(0.1f), true);
+	}
+
+	for (int32 Index = Attacks.Num() - 1; Index >= 0; --Index)
+	{
+		if (Attacks[Index].Execution == State)
+			RemoveAttack(Index);
+	}
+}
+
+void UCombatSubsystem::SetAttackVolumeWindow(USkeletalMeshComponent* Mesh, int32 MontageInstanceID, FName VolumeName, bool bBegin)
+{
+	if (!Mesh || !Mesh->GetOwner() || !Mesh->GetOwner()->HasAuthority() || GetWorld()->GetNetMode() == NM_Client || MontageInstanceID == INDEX_NONE || VolumeName.IsNone())
+		return;
+
+	for (FActiveAttack& Attack : Attacks)
+	{
+		const TSharedPtr<FAttackExecutionState>& State = Attack.Execution;
+
+		if (State->bFinished || Attack.Attacker != Mesh->GetOwner() || State->AnimInstance.Get() != Mesh->GetAnimInstance() || State->MontageInstanceID != MontageInstanceID)
+			continue;
+
+		for (FActiveAttackVolume& Volume : Attack.HitVolumes)
+		{
+			if (Volume.Volume.AttackTiming != EAttackTiming::AnimEvent || Volume.Volume.VolumeName != VolumeName)
+				continue;
+
+			if (bBegin && !Volume.bActivated && !Volume.bEnded)
+			{
+				Volume.bActivated = true;
+				Volume.ActivationTime = Attack.ElapsedTime;
+			}
+			else if (!bBegin)
+			{
+				Volume.bEnded = true;
+			}
+		}
+	}
+}
+
+TSharedPtr<FAttackExecutionState> UCombatSubsystem::AddAttack(UAttackAsset* Attack, AActor* Attacker)
+{
 	FActiveAttack NewAttack;
 
 	NewAttack.Attacker = Attacker;
 	NewAttack.AttackAsset = Attack;
+	NewAttack.Execution = MakeShared<FAttackExecutionState>();
 	NewAttack.ExecutionTimestamp = GetWorld()->GetTimeSeconds();
-	NewAttack.ElapsedTime = 0.0f;
 	NewAttack.bDebugging = Attack->bDebugAttack;
 
 	for (const FAttackHitVolume& Volume : Attack->HitVolumes)
@@ -173,7 +399,6 @@ void UCombatSubsystem::AddAttack(UAttackAsset* Attack, AActor* Attacker)
 
 		ActiveVolume.Volume = Volume;
 
-		/*timed volumes are effectively scheduled from attack start*/
 		if (Volume.AttackTiming == EAttackTiming::Timed)
 		{
 			ActiveVolume.bActivated = true;
@@ -183,54 +408,30 @@ void UCombatSubsystem::AddAttack(UAttackAsset* Attack, AActor* Attacker)
 		NewAttack.HitVolumes.Add(ActiveVolume);
 	}
 
+	const TSharedPtr<FAttackExecutionState> Execution = NewAttack.Execution;
+
 	Attacks.Add(MoveTemp(NewAttack));
+	RecordAttackUse(Attacker, Attack);
+	return Execution;
 }
 
 void UCombatSubsystem::RemoveAttack(int32 AttackIndex)
 {
-	if(Attacks.IsValidIndex(AttackIndex))
-		Attacks.RemoveAtSwap(AttackIndex);
-}
-
-void UCombatSubsystem::InitiateAttack(UAttackAsset* Attack, class AActor* Attacker)
-{
-	/*make sure we have a valid attack to process*/
-	if(!Attack || !Attacker)
+	if (!Attacks.IsValidIndex(AttackIndex))
 		return;
 
-	AddAttack(Attack, Attacker);
-}
+	FActiveAttack& Attack = Attacks[AttackIndex];
+	const TSharedPtr<FAttackExecutionState> State = Attack.Execution;
 
-void UCombatSubsystem::ActivateAttackVolume(AActor* Attacker, FName VolumeName)
-{
-	if (!IsValid(Attacker) || VolumeName.IsNone())
-		return;
+	State->bFinished = true;
 
-	for (FActiveAttack& Attack : Attacks)
+	if (UAnimInstance* Anim = State->AnimInstance.Get())
 	{
-		if (Attack.Attacker != Attacker)
-			continue;
-
-		for (FActiveAttackVolume& ActiveVolume : Attack.HitVolumes)
-		{
-			/*make sure this is the requested volume*/
-			if (ActiveVolume.Volume.VolumeName != VolumeName)
-				continue;
-
-			/*only AnimEvent volumes should be manually activated*/
-			if (ActiveVolume.Volume.AttackTiming != EAttackTiming::AnimEvent)
-				continue;
-
-			/*don't restart an already active/used volume*/
-			if (ActiveVolume.bActivated)
-				return;
-
-			ActiveVolume.bActivated = true;
-			ActiveVolume.ActivationTime = Attack.ElapsedTime;
-
-			return;
-		}
+		if (USkeletalMeshComponent* Mesh = Anim->GetSkelMeshComponent())
+			Mesh->VisibilityBasedAnimTickOption = static_cast<EVisibilityBasedAnimTickOption>(Attack.PreviousVisibilityTickOption);
 	}
+
+	Attacks.RemoveAtSwap(AttackIndex);
 }
 
 TArray<FHitResult> UCombatSubsystem::PerformMeleeTrace(FVector TraceStart, FVector Direction, float Range, EAttackTraceShape TraceShape, FVector ShapeExtent, FRotator ShapeRotation, AActor* Instigator, const TArray<AActor*>& IgnoredActors, bool bDebug)
@@ -365,4 +566,56 @@ TArray<FHitResult> UCombatSubsystem::PerformMeleeTrace(FVector TraceStart, FVect
 
 	/*return results*/
 	return HitResults;
+}
+
+// Attack history
+bool UCombatSubsystem::GetLastAttackUseTime(AActor* Attacker, const UAttackAsset* Attack, bool bAnyAttack, double& Timestamp) const
+{
+    const FAttackUseHistory* History = IsValid(Attacker) ? AttackHistory.Find(Attacker) : nullptr;
+
+    Timestamp = -1.0;
+
+    if (!History)
+        return false;
+
+    if (bAnyAttack)
+    {
+        Timestamp = History->LastAnyAttackTime;
+        return Timestamp >= 0.0;
+    }
+
+    const double* LastUse = IsValid(Attack) ? History->LastUseByAttack.Find(Attack) : nullptr;
+
+    if (!LastUse)
+        return false;
+
+    Timestamp = *LastUse;
+    return true;
+}
+
+void UCombatSubsystem::RecordAttackUse(AActor* Attacker, UAttackAsset* Attack)
+{
+    FAttackUseHistory& History = AttackHistory.FindOrAdd(Attacker);
+    const double Now = GetWorld()->GetTimeSeconds();
+
+    History.LastAnyAttackTime = Now;
+    History.LastUseByAttack.Add(Attack, Now);
+}
+
+void UCombatSubsystem::PruneAttackHistory()
+{
+    for (auto ActorIt = AttackHistory.CreateIterator(); ActorIt; ++ActorIt)
+    {
+        if (!ActorIt.Key().IsValid())
+        {
+            ActorIt.RemoveCurrent();
+            continue;
+        }
+
+        for (auto AttackIt = ActorIt.Value().LastUseByAttack.CreateIterator(); AttackIt; ++AttackIt)
+        {
+            if (!AttackIt.Key().IsValid())
+                AttackIt.RemoveCurrent();
+        }
+    }
 }

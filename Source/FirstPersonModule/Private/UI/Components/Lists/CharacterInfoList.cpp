@@ -36,16 +36,16 @@ void UCharacterInfoList::NativeConstruct()
 	Super::NativeConstruct();
 
 
-	if (LIST_CharacterList)
-	{
-		LIST_CharacterList->OnItemSelectionChanged().AddUObject(this, &UCharacterInfoList::OnSelectionChanged); //bind change events to custom function
-	}
+	//if (LIST_CharacterList)
+	//{
+	//	LIST_CharacterList->OnItemSelectionChanged().AddUObject(this, &UCharacterInfoList::OnSelectionChanged); //bind change events to custom function
+	//}
 }
 
 void UCharacterInfoList::OnSelectionChanged(UObject* Item)
 {
-	if (!LIST_CharacterList)
-		return;
+	//if (!LIST_CharacterList)
+	//	return;
 
 
 	//bool bIsSelected = LIST_CharacterList->IsItemSelected(Item);
@@ -60,7 +60,7 @@ void UCharacterInfoList::OnCharacterListChanged()
 void UCharacterInfoList::RefreshCharacterList()
 {
 	Characters.Empty();
-	LIST_CharacterList->ClearListItems();
+	//LIST_CharacterList->ClearListItems();
 
 	if (CharacterSelectionType == ECharacterInfoListType::UnassignedTeamMembers)
 	{
@@ -90,11 +90,11 @@ void UCharacterInfoList::RefreshCharacterList()
 	}	
 
 	/*update UMG widget list*/
-	if (LIST_CharacterList)
-	{
-		for (ACharacterInfo* Character : Characters)
-			LIST_CharacterList->AddItem(Character);
-	}	
+	//if (LIST_CharacterList)
+	//{
+	//	for (ACharacterInfo* Character : Characters)
+	//		LIST_CharacterList->AddItem(Character);
+	//}	
 
 	BP_OnRefreshCharacterList();
 }

@@ -9,6 +9,130 @@
 #include "Components/InventoryAttachmentComponent.h"
 #include "Inventory/InventoryItemSlot.h"
 #include "Inventory/InventoryEquipmentSlot.h"
+#include "Blueprint/DragDropOperation.h"
+#include "Blueprint/UserWidget.h"
+
+//================ LOCAL DRAG CONTEXT ================
+
+void UInventorySubsystem::Deinitialize()
+{
+    ClearInventoryDrag();
+    Super::Deinitialize();
+}
+
+void UInventorySubsystem::BeginInventoryDrag(UDragDropOperation* Operation, UUserWidget* SourceWidget)
+{
+    UInventoryItemSlot* Payload = IsValid(Operation) ? Cast<UInventoryItemSlot>(Operation->Payload) : nullptr;
+    AInventoryItem* Item = IsValid(Payload) ? Payload->InventoryItem.Get() : nullptr;
+    UInventoryItemComponent* Component = IsValid(Item) ? Item->GetItemComponent() : nullptr;
+
+    if (!IsValid(Component) || Item->GetWorld() != GetWorld())
+        return;
+    if (InventoryDragOperation == Operation)
+        return;
+    ClearInventoryDrag();
+    InventoryDragOperation = Operation;
+    DraggedInventoryItem = Item;
+    DragSourceInventory = Payload->GetOwner();
+    DragSourceEquipmentSlot = Component->GetAttachmentSlot();
+    DragSourceWidget = SourceWidget;
+    Operation->OnDrop.AddUniqueDynamic(this, &UInventorySubsystem::OnInventoryDragEnded);
+    Operation->OnDragCancelled.AddUniqueDynamic(this, &UInventorySubsystem::OnInventoryDragEnded);
+    Item->OnDestroyed.AddUniqueDynamic(this, &UInventorySubsystem::OnDraggedItemDestroyed);
+    OnInventoryDragChanged.Broadcast();
+}
+
+void UInventorySubsystem::ClearInventoryDrag()
+{
+    const bool bHadDrag = InventoryDragOperation != nullptr;
+
+    if (IsValid(InventoryDragOperation))
+    {
+        InventoryDragOperation->OnDrop.RemoveDynamic(this, &UInventorySubsystem::OnInventoryDragEnded);
+        InventoryDragOperation->OnDragCancelled.RemoveDynamic(this, &UInventorySubsystem::OnInventoryDragEnded);
+    }
+    if (DraggedInventoryItem.IsValid())
+        DraggedInventoryItem->OnDestroyed.RemoveDynamic(this, &UInventorySubsystem::OnDraggedItemDestroyed);
+    InventoryDragOperation = nullptr;
+    DraggedInventoryItem.Reset();
+    DragSourceInventory.Reset();
+    DragSourceEquipmentSlot.Reset();
+    DragSourceWidget.Reset();
+    if (bHadDrag)
+        OnInventoryDragChanged.Broadcast();
+}
+
+bool UInventorySubsystem::IsDraggingInventoryItem() const
+{
+    return IsValid(InventoryDragOperation) && DraggedInventoryItem.IsValid();
+}
+
+UDragDropOperation* UInventorySubsystem::GetInventoryDragOperation() const
+{
+    return IsDraggingInventoryItem() ? InventoryDragOperation.Get() : nullptr;
+}
+
+AInventoryItem* UInventorySubsystem::GetDraggedInventoryItem() const
+{
+    return IsDraggingInventoryItem() ? DraggedInventoryItem.Get() : nullptr;
+}
+
+UObject* UInventorySubsystem::GetInventoryDragPayload() const
+{
+    return IsDraggingInventoryItem() ? InventoryDragOperation->Payload.Get() : nullptr;
+}
+
+UInventoryManagerComponent* UInventorySubsystem::GetDragSourceInventory() const
+{
+    return IsDraggingInventoryItem() ? DragSourceInventory.Get() : nullptr;
+}
+
+UInventoryAttachmentComponent* UInventorySubsystem::GetDragSourceEquipmentSlot() const
+{
+    return IsDraggingInventoryItem() ? DragSourceEquipmentSlot.Get() : nullptr;
+}
+
+UUserWidget* UInventorySubsystem::GetDragSourceWidget() const
+{
+    return IsDraggingInventoryItem() ? DragSourceWidget.Get() : nullptr;
+}
+
+bool UInventorySubsystem::IsDraggedItemCompatibleWithInventory(UInventoryManagerComponent* Inventory) const
+{
+    AInventoryItem* Item = GetDraggedInventoryItem();
+    UInventoryItemComponent* Component = IsValid(Item) ? Item->GetItemComponent() : nullptr;
+
+    if (!IsValid(Inventory) || Inventory->GetWorld() != GetWorld() || !IsValid(Component))
+        return false;
+    if (DragSourceInventory.IsStale() || DragSourceEquipmentSlot.IsStale() || Component->GetInventoryManager() != DragSourceInventory.Get() || Component->GetAttachmentSlot() != DragSourceEquipmentSlot.Get())
+        return false;
+    return Inventory->CanStoreLocally(Item);
+}
+
+bool UInventorySubsystem::IsDraggedItemCompatibleWithSelectedInventory() const
+{
+    UInventoryManagerComponent* Inventory = SelectedEquipmentSlot.IsValid() ? SelectedEquipmentSlot->GetAttachedInventoryManager() : nullptr;
+
+    return IsDraggedItemCompatibleWithInventory(Inventory);
+}
+
+bool UInventorySubsystem::IsDraggedItemSize(EItemSize Size) const
+{
+    AInventoryItem* Item = GetDraggedInventoryItem();
+
+    return IsValid(Item) && Item->GetItemSize() == Size;
+}
+
+void UInventorySubsystem::OnInventoryDragEnded(UDragDropOperation* Operation)
+{
+    if (Operation == InventoryDragOperation)
+        ClearInventoryDrag();
+}
+
+void UInventorySubsystem::OnDraggedItemDestroyed(AActor* Actor)
+{
+    ClearInventoryDrag();
+}
 
 //================================================
 //==============INVENTORY MANAGEMENT==============
@@ -119,7 +243,7 @@ TArray<class UInventoryManagerComponent*> UInventorySubsystem::GetInventoryManag
 			{
 				UInventoryManagerComponent* InvManager = WeakManager.Get();
 
-				if (!IsValid(InvManager))
+				if (!IsValid(InvManager) || !InvManager->bShowInVicinity)
 				{
 					continue;
 				}
@@ -236,6 +360,36 @@ void UInventorySubsystem::SetSelectedEquipmentSlot(UInventoryAttachmentComponent
 
 	if (OnSelectedEquipmentSlotChanged.IsBound())
 		OnSelectedEquipmentSlotChanged.Broadcast();
+}
+
+void UInventorySubsystem::RestoreEquipmentInventorySelection(UInventoryManagerComponent* PlayerInventory)
+{
+	if (!IsValid(PlayerInventory))
+		return;
+
+	const TArray<UInventoryAttachmentComponent*> Slots = PlayerInventory->GetEquipmentSlots();
+	UInventoryAttachmentComponent* PreviousSelection = GetSelectedEquipmentSlot();
+	UInventoryAttachmentComponent* Selection = nullptr;
+
+	for (UInventoryAttachmentComponent* Slot : Slots)
+	{
+		UInventoryManagerComponent* Storage = IsValid(Slot) ? Slot->GetAttachedInventoryManager() : nullptr;
+
+		// Capacity, not remaining space: a full container must still be inspectable.
+		if (!IsValid(Storage) || Storage->GetMaxSlotCapacity() <= 0)
+			continue;
+
+		if (!Selection)
+			Selection = Slot;
+		if (Slot == PreviousSelection)
+		{
+			Selection = Slot;
+			break;
+		}
+	}
+
+	// Deliberately rebroadcast even when unchanged so reopened screens reselect the container.
+	SetSelectedEquipmentSlot(Selection);
 }
 
 //================================================
@@ -416,8 +570,9 @@ void UInventorySubsystem::UpdateInventoryGridEntry(AInventoryItem* InventoryItem
 	FVector ItemLocation = InventoryItem->GetActorLocation();
 	FIntPoint GridKey = GetGridKey(ItemLocation);
 	FIntPoint OldGridKey = InventoryItem->RegisteredGridKey;
+	const FInventoryGridEntry* ExistingEntry = InventoryGrid.Find(GridKey);
 
-	if (GridKey == OldGridKey && GridEntryExists(GridKey))
+	if (GridKey == OldGridKey && ExistingEntry && ExistingEntry->InventoryItems.Contains(InventoryItem))
 		return;
 
 	FInventoryGridEntry& GridEntry = GetGridEntry(GridKey);

@@ -2,6 +2,8 @@
 
 
 #include "Weapons/Firearm.h"
+#include "Characters/FirstPersonCharacter.h"
+#include "Components/VitalsComponent.h"
 
 /*characters*/
 #include "GameFramework/Character.h"
@@ -74,6 +76,8 @@ void AFirearm::BeginFire()
 
 void AFirearm::EndFire()
 {
+    if (HasAuthority())
+        bFiring = false;
 	Super::EndFire();
 
 	/*if (ProjectileSpawnerComponent)
@@ -84,6 +88,9 @@ void AFirearm::EndFire()
 
 void AFirearm::Fire()
 {
+    if (!CanFire())
+        return;
+    LastAuthoritativeShotTime = GetWorld()->GetTimeSeconds();
 	bFiring = true;
 	ShotsFired++; //increment the amount of shots fired
 
@@ -92,12 +99,14 @@ void AFirearm::Fire()
 
 void AFirearm::SpawnProjectile()
 {
+    if (!HasAuthority())
+        return;
 	//UE_LOG(LogTemp, Log, TEXT("%s ProjectileType == Projectile"), NETMODE_WORLD);
 
 	if (GetProjectileSubsystem())
 	{
 		/*get data on this projectiles location and direction*/
-		FVector Location, Direction;
+		FVector Location = FVector::ZeroVector, Direction = FVector::ForwardVector;
 		GetProjectileSpawnLocation(Location, Direction);
 
 		FProjectile Projectile = FProjectile(GetProjectileType(), Location, Direction, this, GetOwningPawn(), GetOwningPlayerController());
@@ -111,8 +120,7 @@ bool AFirearm::IsFiring()
 	/*if (ProjectileSpawnerComponent)
 		return ProjectileSpawnerComponent->IsFiring();
 	*/
-	/*fallback*/
-	return false;
+	return bFiring;
 }
 
 /*CanFire()
@@ -122,8 +130,12 @@ bool AFirearm::IsFiring()
 */
 bool AFirearm::CanFire()
 {
-	//@TODO: the actual thing
-	return true;
+    AFirstPersonCharacter* Character = Cast<AFirstPersonCharacter>(GetOwningPawn());
+    const double Interval = 60.0 / FMath::Clamp(FireRate, 1.0f, 1800.0f);
+
+    return HasAuthority() && GetWorld() && Character && Character->GetBodyReactionPhase() == ECharacterBodyPhase::Active
+        && Character->GetVitalsComponent() && Character->GetVitalsComponent()->GetLifeState() == ECharacterLifeState::Alive
+        && GetWorld()->GetTimeSeconds() - LastAuthoritativeShotTime >= Interval;
 }
 
 //================================================

@@ -5,6 +5,9 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Damage/DamageCondition.h"
+#include "Characters/CharacterInfo.h"
+#include "Animations/CharacterReactionTypes.h"
+#include "Animation/PoseSnapshot.h"
 #include "FirstPersonCharacter.generated.h"
 
 /*collection of info used to replicate a death*/
@@ -67,13 +70,73 @@ public:
 	UPROPERTY(VisibleDefaultsOnly, BlueprintReadOnly, Category = "Body Sockets")
 		FName HeadCameraSocket = "HeadCameraSocket";
 
+	UPROPERTY(ReplicatedUsing = OnRep_CharacterInfo, BlueprintReadOnly, Category = "Character")
+		TObjectPtr<ACharacterInfo> CharacterInfo;
+
+private:
+	TWeakObjectPtr<ACharacterInfo> InitializedInventoryCharacterInfo;
+
+
+
+
+	//***********************
+	//*******INVENTORY*******
+	//***********************
+
+public:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
+		FName InventoryManagerComponentName = "InventoryManagerComponent";
 protected:
 	/*inventory manager component*/
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
 		class UPlayerInventoryManagerComponent* InventoryManager;
 
+protected:
+	/*Created only for the locally possessed player's preview.*/
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Inventory|Preview")
+		TObjectPtr<class UInventoryCaptureComponent> InventoryCaptureComponent;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Preview")
+		TObjectPtr<class UTextureRenderTarget2D> InventoryPreviewRenderTarget;
+	/*Relative to the preview mesh: in front of it, looking back at torso height.*/
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Preview")
+		FTransform InventoryPreviewCameraTransform = FTransform(FRotator(-6.0f, 180.0f, 0.0f), FVector(200.0f, 0.0f, 128.0f));
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Preview", meta = (ClampMin = "5.0", ClampMax = "170.0", Units = "deg"))
+		float InventoryPreviewCameraFOV = 45.0f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Preview")
+		FName InventoryPreviewHeadSocket = TEXT("head");
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Preview")
+		FVector InventoryPreviewFaceOffset = FVector(0.0f, 0.0f, 5.0f);
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Preview", meta = (ClampMin = "30.0", Units = "cm"))
+		float InventoryPreviewCloseDistance = 65.0f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Preview", meta = (ClampMin = "0.01", ClampMax = "1.0"))
+		float InventoryPreviewZoomStep = 0.1f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Preview", meta = (ClampMin = "0.1"))
+		float InventoryPreviewZoomSpeed = 12.0f;
+	float InventoryPreviewYaw = 0.0f;
+	float InventoryPreviewZoom = 0.0f;
+	float InventoryPreviewTargetZoom = 0.0f;
+	bool bInventoryPreviewVisible = false;
+	/*Relative to the capture camera; positive X moves the light toward the preview.*/
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Preview")
+		FTransform InventoryPreviewLightTransform = FTransform(FRotator::ZeroRotator, FVector(15.4f, 0.0f, 0.0f));
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Preview")
+		TSubclassOf<class ACharacterPreviewPawn> InventoryPreviewPawnClass;
+	/*Applied to the character mesh's relative transform, behind the character by default.*/
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory|Preview")
+		FTransform InventoryPreviewTransform = FTransform(FRotator(0.0f, 180.0f, 0.0f), FVector(-300.0f, 0.0f, 0.0f));
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Inventory|Preview")
+		TObjectPtr<ACharacterPreviewPawn> InventoryPreviewPawn;
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Inventory|Preview")
+		TObjectPtr<USkeletalMeshComponent> InventoryPreviewMesh;
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Inventory|Preview")
+		TObjectPtr<class URectLightComponent> InventoryPreviewLight;
 
-	/*AI*/
+
+
+
+	//************************
+	//***********AI***********
+	//************************
 private:
 	UPROPERTY(VisibleAnywhere, Category = "AI")
 		class UBehaviorComponent* BehaviorComponent;
@@ -85,9 +148,7 @@ private:
 
 
 
-public:
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
-		FName InventoryManagerComponentName = "InventoryManagerComponent";
+
 
 
 
@@ -127,7 +188,8 @@ public:
 
 	/*health/damage*/
 protected:
-	UPROPERTY(BlueprintReadOnly,Replicated, Category = "Health")
+	UPROPERTY(Transient, BlueprintGetter = GetHealth, Category = "Health", meta = (DeprecatedProperty, DeprecationMessage = "Use GetHealth or the Vitals component."))
+		// Compatibility token for existing Blueprint property nodes; BlueprintGetter reads Vitals.
 		float Health = 100.0f;
 	UPROPERTY(BlueprintReadOnly, EditDefaultsOnly, Category = "Health|Fall Damage")
 		float MinFallDamageSpeed = 800.0f;
@@ -135,12 +197,8 @@ protected:
 		float LethalFallDamageSpeed = 1800.0f;
 	UPROPERTY(BlueprintReadOnly, EditDefaultsOnly, Category = "Health|Fall Damage")
 		float MaxFallDamage = 100.0f;
-	UPROPERTY()
-		bool bDead = false;
 
-	/*variable replicated to the client upon a character's death - this will send all the information need to replicate the death conditions of a character*/
-	UPROPERTY(Replicated, ReplicatedUsing = "OnRep_ReceivedDeathInfo")
-		FDeathInfo ReplicatedDeath;
+
 
 public:	
 	/*body parts*/
@@ -293,10 +351,12 @@ public:
 protected:
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void UnPossessed() override;
 	virtual void NotifyControllerChanged() override;
+	virtual void PawnClientRestart() override;
 	
 
 
@@ -306,6 +366,19 @@ public:
 
 	// Called to bind functionality to input
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+
+	//======================================
+	//=======CHARACTER INITIALIZATION=======
+	//======================================
+public:
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Character")
+		void AssignCharacterInfo(ACharacterInfo* NewCharacterInfo);
+protected:
+	UFUNCTION()
+		void OnRep_CharacterInfo(ACharacterInfo* PreviousCharacterInfo);
+	virtual void InitializeCharacterAppearance();
+	virtual void InitializeCharacterMesh();
+	virtual void InitializeCharacterInventory();
 
 	//========================
 	//======FIRST PERSON======
@@ -318,13 +391,16 @@ public:
 	//======================
 	//========HEALTH========
 	//======================
-	UFUNCTION(BlueprintPure, Category = "Health & Stats")
+	UFUNCTION(BlueprintGetter, Category = "Health & Stats")
 		const float GetHealth() const;
 	UFUNCTION(BlueprintPure, Category = "Health & Stats")
 		const float GetBloodLevel() const;
 	/*set the character's health directly*/
 	UFUNCTION(BlueprintCallable, Category = "Health & Stats")
 		virtual void SetHealth(float NewHealth);
+    virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
+    void HandleVitalsChanged(const struct FCharacterVitalsState& PreviousState, const struct FCharacterVitalsState& CurrentState);
+
 	UFUNCTION()
 		virtual void OnReceiveDamage(AActor* DamagedActor, float Damage, const class UDamageType* DamageType, class AController* InstigatedBy, AActor* DamageCauser);
 	UFUNCTION()
@@ -335,6 +411,97 @@ public:
 		virtual float CalculateFallDamage(const FHitResult& Hit) const;
 	UFUNCTION(BlueprintPure, Category = "Health & Stats")
 		class UVitalsComponent* GetVitalsComponent();
+
+    //=============================
+    //==========REACTIONS==========
+    //=============================
+public:
+    void ResolveDamageContext(FCharacterDamageContext& Context) const;
+    void HandleDamageReaction(const FCharacterDamageContext& Context);
+    void TryPlayPendingHitReaction();
+    UFUNCTION(BlueprintPure, Category="Reactions")
+    FSelectedCharacterReaction GetSelectedCollapseReaction() const;
+    UPROPERTY(BlueprintAssignable, Category="Reactions")
+    FCharacterReactionSelected OnReactionSelected;
+protected:
+    const class UThirdPersonAnimInstance* GetReactionConfiguration() const;
+    double GetReactionServerTime() const;
+    UFUNCTION(NetMulticast, Unreliable)
+    void MulticastHitReaction(const FSelectedCharacterReaction& Reaction);
+    UFUNCTION(Server, Unreliable)
+    void ServerBeginFire();
+    UFUNCTION(Server, Reliable)
+    void ServerEndFire();
+    UFUNCTION()
+    void OnRep_CollapseReaction();
+    UPROPERTY(Transient)
+    FSelectedCharacterReaction SelectedCollapseReaction;
+    UPROPERTY(Transient)
+    FSelectedCharacterReaction PendingHitReaction;
+    // Scoped while Engine dispatches point/radial + generic damage callbacks.
+    FCharacterDamageContext ActiveDamageContext;
+    int32 NextReactionSequence = 0;
+    int32 LastReceivedHitSequence = 0;
+    double LastHitReactionTime = -DBL_MAX;
+public:
+
+    //=============================
+    //=====COLLAPSE / RECOVERY=====
+    //=============================
+public:
+    UFUNCTION(BlueprintPure, Category="Reactions")
+    ECharacterBodyPhase GetBodyReactionPhase() const;
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Reactions|Recovery")
+    bool BeginRecovery(float RestoredHealth = 25.0f);
+    UFUNCTION(BlueprintCallable, Category="Reactions|Recovery")
+    bool RequestGetUp();
+    UFUNCTION(Server, Reliable)
+    void ServerRequestGetUp();
+    static bool FindRagdollWindow(const UAnimMontage* Montage, float& Start, float& End);
+protected:
+    void StartBodyReaction(const FSelectedCharacterReaction& Selection);
+    void TickBodyReaction(float DeltaSeconds);
+    UFUNCTION()
+    void OnRep_BodyReaction();
+    void LockBodyActions();
+    void SampleAnimatedBodies(float DeltaSeconds);
+    void EnterBodyRagdoll();
+    void CapturePhysicsBodies();
+    void CorrectClientPhysics(float DeltaSeconds, bool bSnap);
+    void CaptureRagdollSnapshot();
+    bool FindRecoveryPlacement(FTransform& Placement, bool& bFaceUp) const;
+    void EnterBodyRecovery();
+    void RestoreBodyAfterRecovery();
+    UPROPERTY(ReplicatedUsing=OnRep_BodyReaction)
+    FReplicatedCharacterBodyState BodyReaction;
+    UPROPERTY(Transient)
+    FPoseSnapshot RagdollPoseSnapshot;
+    TMap<FName, FTransform> PreviousAnimatedBodies;
+    TMap<FName, FVector> AnimatedLinearVelocities;
+    TMap<FName, FVector> AnimatedAngularVelocities;
+    float SavedReactionNetUpdateFrequency = 100;
+    FVector ReactionEntryVelocity = FVector::ZeroVector;
+    FTransform SavedReactionMeshRelative;
+    FName SavedReactionMeshProfile;
+    FCollisionResponseContainer SavedReactionMeshResponses;
+    ECollisionChannel SavedReactionMeshObjectType = ECC_Pawn;
+    ECollisionEnabled::Type SavedReactionMeshCollision = ECollisionEnabled::QueryOnly;
+    ECollisionEnabled::Type SavedReactionCapsuleCollision = ECollisionEnabled::QueryAndPhysics;
+    uint8 SavedReactionMovementMode = 1;
+    uint8 SavedReactionVisibilityTick = 0;
+    bool bSavedReactionOwnerNoSee = false;
+    bool bSavedReactionPauseAnims = false;
+    bool bSavedMovementTick = true;
+    bool bReactionLocked = false;
+    bool bLocalRagdoll = false;
+    bool bPausedBrainForReaction = false;
+    TWeakObjectPtr<class UBrainComponent> ReactionBrain;
+    int32 AppliedBodyGeneration = INDEX_NONE;
+    ECharacterBodyPhase AppliedBodyPhase = ECharacterBodyPhase::Active;
+    double LastPhysicsPublishTime = -DBL_MAX;
+    float BodyStillTime = 0;
+    bool bRagdollSnapshotPending = false;
+public:
 
 	//=======================
 	//========STAMINA========
@@ -377,6 +544,7 @@ public:
 		bool IsPlayerDead();
 
 protected:
+    friend class UVitalsComponent;
 	/*this function will actually kill the player if they're not already dead, do some internal stuff, then call OnDeath for animations and visuals*/
 	UFUNCTION(BlueprintCallable, Category = "Health")
 		void Kill(const class UDamageType* DamageType, AActor* DamageCauser, AController* DamageInstigator);
@@ -390,9 +558,6 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Health", meta=(DisplayName = "On Death"))
 		void BP_OnDeath(const FDeathInfo DeathInfo, AActor* DamageCauser, AController* DamageInstigator);
 
-	/*called whenever the DeathInfo variable is received - allowing us to replicate a character's death on the client end*/
-	UFUNCTION()
-		virtual void OnRep_ReceivedDeathInfo();
 
 	UFUNCTION(BlueprintCallable, Category = "Health")
 		void Ragdoll();
@@ -420,6 +585,23 @@ public:
 		float GetEncumbrance();
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Inventory")
 		float GetMaxEncumbrance();
+
+protected:
+		void CreateInventoryPreview();
+		void DestroyInventoryPreview();
+public:
+	UFUNCTION(BlueprintCallable, Category = "Inventory|Preview")
+		void RefreshInventoryPreview();
+	UFUNCTION(BlueprintCallable, Category = "Inventory|Preview")
+		void ShowInventoryPreview();
+	UFUNCTION(BlueprintCallable, Category = "Inventory|Preview")
+		void HideInventoryPreview();
+	UFUNCTION(BlueprintCallable, Category = "Inventory|Preview")
+		void RotateInventoryPreview(float DeltaDegrees);
+	UFUNCTION(BlueprintCallable, Category = "Inventory|Preview")
+		void ZoomInventoryPreview(float WheelDelta);
+protected:
+		void UpdateInventoryPreviewCamera(float DeltaTime);
 
 	//===========================
 	//=========EQUIPMENT=========
@@ -450,6 +632,25 @@ protected:
 		virtual void EndInteraction();
 	UFUNCTION()
 		virtual void CycleInteractiveActions(const FInputActionValue& Value);
+public:
+    UFUNCTION(BlueprintCallable, Category="Flashlight")
+    void ToggleHeldFlashlight();
+    UFUNCTION(BlueprintPure, Category="Flashlight")
+    class AFlashlight* GetHeldFlashlight() const;
+    UPROPERTY(EditDefaultsOnly, Category="Input|Flashlight")
+    FKey FlashlightToggleKey = EKeys::L;
+protected:
+    bool TryToggleHeldFlashlight(bool bRequireNoFocus);
+    UFUNCTION(Server, Reliable)
+    void ServerToggleHeldFlashlight(class AFlashlight* ExpectedFlashlight, bool bRequireNoFocus);
+    void ReleaseFlashlightInput();
+    UPROPERTY(Transient)
+    TObjectPtr<class UInputAction> FlashlightInputAction;
+    UPROPERTY(Transient)
+    TObjectPtr<class UInputMappingContext> FlashlightInputMapping;
+    TWeakObjectPtr<class UEnhancedInputLocalPlayerSubsystem> FlashlightInputSubsystem;
+    bool bInteractionPressUsedForFlashlight = false;
+
 
 
 	//=======================
@@ -599,3 +800,5 @@ public:
 	UFUNCTION(BlueprintPure, BlueprintCallable, Category = "AI")
 		class USensesComponent* GetSensesComponent();
 };
+
+

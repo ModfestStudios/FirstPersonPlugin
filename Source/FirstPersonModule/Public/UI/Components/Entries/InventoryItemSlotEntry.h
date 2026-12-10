@@ -20,6 +20,10 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Inventory Slot")
 		class UInventoryItemSlot* InventoryItemSlot;
 
+	// Optional native drag setup for cards without a Blueprint drag operation.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Inventory Slot|Drag and Drop")
+		TSubclassOf<UInventoryItemSlotEntry> DragPreviewClass;
+
 	//===============================================================================================================================================
 	//===================================================================FUNCTIONS===================================================================
 	//===============================================================================================================================================
@@ -43,6 +47,8 @@ public:
 	virtual void NativeOnInitialized() override;
 
 	/*drag and drop functionality*/
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual void NativeOnDragDetected(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent, UDragDropOperation*& OutOperation) override;
 	//virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	//virtual void NativeOnDragEnter(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
 	//virtual void NativeOnDragLeave(const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
@@ -52,4 +58,17 @@ public:
 	/*selection state*/
 	virtual void NativeOnItemSelectionChanged(bool bIsSelected) override;
 	
+
+public:
+    // Drag utilities delegate to the shared subsystem; no widget-owned drag state.
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggingInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class AInventoryItem* GetDraggedInventoryItem() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    class UDragDropOperation* GetInventoryDragOperation() const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithInventory(class UInventoryManagerComponent* Inventory) const;
+    UFUNCTION(BlueprintPure, Category="Inventory|Drag")
+    bool IsDraggedItemCompatibleWithSelectedInventory() const;
 };

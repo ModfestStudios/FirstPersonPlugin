@@ -6,6 +6,8 @@
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Characters/CharacterInfo.h"
 #include "Characters/CharacterAsset.h"
+#include "GameModes/FirstPersonGame.h"
+#include "Math/RandomStream.h"
 #include "CharacterSubsystem.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnCharacterListChanged);
@@ -37,6 +39,9 @@ private:
 
 	UPROPERTY()
 		class UCharacterNameAsset* CharacterNames;
+
+	/*Seeded once per game instance; shared by successive random character spawns.*/
+	FRandomStream CharacterSpawnRandomStream;
 
 	/*PLAYERS*/
 	UPROPERTY()
@@ -83,6 +88,9 @@ public:
 		class ACharacterInfo* CreateCharacterInfoFromAsset(class UCharacterAsset* CharacterAsset, APlayerController* Owner = nullptr);	
 
 
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Characters")
+		class AFirstPersonCharacter* SpawnRandomCharacter(TSubclassOf<APawn> PawnClass, class UCharacterSpawnProfile* Profile, const FTransform& SpawnTransform, AController* Controller, ACharacterInfo* ExistingCharacterInfo = nullptr);
 
 	/*character selection*/
 	UFUNCTION(BlueprintCallable, Category = "Characters")
@@ -132,6 +140,11 @@ public:
 	//=========================================
 	//================UTILITIES================
 	//=========================================
+public:
+	/*GameMode is server-only; clients return DefaultPawn.*/
+	UFUNCTION(BlueprintPure, Category = "Characters")
+		ECharacterCreationType GetCharacterCreationType() const;
+
 protected:
 	void NotifyOfCharacterChange();
 

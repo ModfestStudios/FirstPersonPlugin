@@ -16,7 +16,7 @@ class FIRSTPERSONMODULE_API UBTService_EvaluateTargets : public UBTService
 private:
 
 
-	UPROPERTY(EditAnywhere, Category = "Senses")
+	UPROPERTY(EditAnywhere, Category = "Target Scoring")
 		class UTargetEvaluationProfile* TargetProfile;
 
 

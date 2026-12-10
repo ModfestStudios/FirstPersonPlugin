@@ -21,6 +21,9 @@ public:
 		FName Name = FName("Generic Attack");
 	UPROPERTY(EditDefaultsOnly, Category = "Attack")
 		EAttackCategory Category = EAttackCategory::Melee;
+	/*damage applied once per actor during each execution of this attack*/
+	UPROPERTY(EditDefaultsOnly, Category = "Attack", meta = (ClampMin = "0"))
+		float DamageAmount = 10.0f;
 
 		/*the min/max range of the attack*/
 	UPROPERTY(EditDefaultsOnly, Category = "Attack")

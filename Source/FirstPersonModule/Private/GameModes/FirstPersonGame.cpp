@@ -9,6 +9,7 @@
 
 /*characters*/
 #include "Characters/FirstPersonCharacter.h"
+#include "Characters/CharacterSpawnProfile.h"
 #include "Rosters/RosterInfo.h"
 
 /*engine*/
@@ -184,6 +185,24 @@ void AFirstPersonGame::RestartPlayer(AController* NewPlayer)
 		//PlayerPawn->
 	}
 
+}
+
+APawn* AFirstPersonGame::SpawnDefaultPawnAtTransform_Implementation(AController* NewPlayer, const FTransform& SpawnTransform)
+{
+	UCharacterSubsystem* Characters = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCharacterSubsystem>() : nullptr;
+	AFirstPersonPlayerState* PlayerState = NewPlayer ? NewPlayer->GetPlayerState<AFirstPersonPlayerState>() : nullptr;
+	ACharacterInfo* ExistingCharacterInfo = !bRandomizeCharactersOnRespawn && PlayerState ? PlayerState->GetCharacterInfo() : nullptr;
+
+	if (CharacterCreationType != ECharacterCreationType::RandomCharacters)
+		return Super::SpawnDefaultPawnAtTransform_Implementation(NewPlayer, SpawnTransform);
+
+	if (!Characters || !NewPlayer || !IsValid(RandomCharacterProfile))
+	{
+		UE_LOG(LogFirstPersonGameMode, Warning, TEXT("Random character spawning requires a controller, character subsystem, and spawn profile."));
+		return nullptr;
+	}
+
+	return Characters->SpawnRandomCharacter(GetDefaultPawnClassForController(NewPlayer), RandomCharacterProfile, SpawnTransform, NewPlayer, ExistingCharacterInfo);
 }
 
 void AFirstPersonGame::OnPlayerReadyStateChanged(AFirstPersonPlayerController* Player, bool bReady)

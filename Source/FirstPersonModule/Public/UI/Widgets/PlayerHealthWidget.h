@@ -20,9 +20,7 @@ public:
 		bool bDisplayFahrenheitTemperature;
 
 
-	//=====================================================================================================================================================
-	//======================================================================FUNCTIONS======================================================================
-	//=====================================================================================================================================================
+	// Health colors
 
 	UPROPERTY(EditAnywhere, Category = "Player Stats|Health", meta = (DisplayName = "Health Color - Healthy"))
 		FLinearColor HealthColorHealthy = FLinearColor::FLinearColor(0.046776f, 0.578125f, 0.093811f, 1.000000f);
@@ -89,11 +87,33 @@ public:
 		float GetPlayerEncumberance();	
 	UFUNCTION(BlueprintPure, Category = "Player Stats")
 		float GetPlayerBloodLevel();
-	UFUNCTION(BlueprintPure, Category = "Player Stats")
-		float GetPlayerHydrationLevel();
-	UFUNCTION(BlueprintPure, Category = "Player Stats")
-		float GetPlayerEnergyLevel();
 
+	//=========================
+	//========HYDRATION========
+	//=========================
+public:
+	UFUNCTION(BlueprintPure, Category = "Player Stats|Hydration", meta = (ToolTip = "Current raw hydration from the owning player's Vitals component."))
+		float GetPlayerHydrationLevel();
+	UFUNCTION(BlueprintPure, Category = "Player Stats|Hydration", meta = (ToolTip = "Hydration relative to NormalHydration, clamped to 0.0-1.0 for progress bars."))
+		float GetPlayerHydrationNormalized();
+	UFUNCTION(BlueprintPure, Category = "Player Stats|Hydration", meta = (ToolTip = "Hydration percentage relative to NormalHydration. Normal is 100%; stored reserves can exceed 100%."))
+		float GetPlayerHydrationPercent();
+
+	//==================== ENERGY ====================
+	UFUNCTION(BlueprintPure, Category = "Player Stats|Energy", meta = (ToolTip = "Current raw energy from the owning player's Vitals component."))
+		float GetPlayerEnergyLevel();
+	UFUNCTION(BlueprintPure, Category = "Player Stats|Energy", meta = (ToolTip = "Energy relative to HighEnergy, clamped to 0-1 for progress bars."))
+		float GetPlayerEnergyNormalized();
+	UFUNCTION(BlueprintPure, Category = "Player Stats|Energy", meta = (ToolTip = "Energy percentage relative to HighEnergy. Stored reserves can exceed 100%."))
+		float GetPlayerEnergyPercent();
+
+	//==================== DIGESTION ====================
+	UFUNCTION(BlueprintPure, Category = "Player Stats|Digestion", meta = (ToolTip = "Stomach fill relative to StomachFullThreshold, clamped to 0-1. At or above full returns 1."))
+		float GetPlayerStomachCapacityNormalized();
+	UFUNCTION(BlueprintPure, Category = "Player Stats|Digestion", meta = (ToolTip = "Stomach fill percentage from 0-100, relative to MaxStomachCapacity."))
+		float GetPlayerStomachCapacityPercent();
+
+	//==================== TEMPERATURE ====================
 	UFUNCTION(BlueprintPure, Category = "Player Stats")
 		float GetPlayerTemperature();
 	UFUNCTION(BlueprintPure, Category = "Player Stats")

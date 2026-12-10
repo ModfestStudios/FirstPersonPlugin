@@ -31,6 +31,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Blackboard", meta = (EditCondition = "Target == ECheckTargetType::BlackboardKey"))
 		TEnumAsByte<EBasicKeyOperation::Type> BasicOperation = EBasicKeyOperation::Set;
 
+private:
+	TSharedPtr<FAttackExecutionState> Execution;
+
 
 
 
@@ -43,6 +46,9 @@ public:
 	UBTTask_Attack();
 
 	virtual EBTNodeResult::Type ExecuteTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory) override;
+	virtual void TickTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, float DeltaSeconds) override;
+	virtual EBTNodeResult::Type AbortTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory) override;
+	virtual void OnTaskFinished(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTNodeResult::Type TaskResult) override;
 	virtual FString GetStaticDescription() const override;
 	virtual void DescribeRuntimeValues(const UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTDescriptionVerbosity::Type Verbosity, TArray<FString>& Values) const override;
 

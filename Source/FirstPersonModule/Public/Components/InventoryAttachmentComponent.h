@@ -14,7 +14,7 @@ public:
     UInventoryAttachmentComponent();
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-    UPROPERTY(Replicated, BlueprintReadOnly, Category="Inventory Attachment")
+    UPROPERTY(ReplicatedUsing=OnRep_AttachedItem, BlueprintReadOnly, Category="Inventory Attachment")
     FInventoryEquipmentSlotConfig Config;
 
     UPROPERTY(Replicated, BlueprintReadOnly, Category="Inventory Attachment")
@@ -28,6 +28,9 @@ public:
     bool IsItemEquipped() const;
     UFUNCTION(BlueprintPure, Category="Inventory Attachment")
     bool CanAcceptItem(const class AInventoryItem* Item) const;
+
+    UFUNCTION(BlueprintPure, Category="Inventory Attachment")
+    bool AcceptsItemClass(const class AInventoryItem* Item) const;
     UFUNCTION(BlueprintCallable, Category="Inventory Attachment")
     void ApplyAttachment();
     UFUNCTION(BlueprintPure, Category="Inventory Attachment")

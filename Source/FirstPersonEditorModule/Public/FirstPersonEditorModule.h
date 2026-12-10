@@ -18,6 +18,13 @@ public:
 	static EAssetTypeCategories::Type MapsCategory;
 
 
+private:
+	TSharedPtr<class FBehaviorTreeEvaluationsExtension> EvaluationsExtension;
+
+	//=====================================================================================
+	//=====================================FUNCTIONS=======================================
+	//=====================================================================================
+public:
 	/** IModuleInterface implementation */
 	void StartupModule() override;
 	void ShutdownModule() override;

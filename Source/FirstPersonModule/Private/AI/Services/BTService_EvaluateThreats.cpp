@@ -5,6 +5,7 @@
 #include "AI/FirstPersonAIController.h"
 #include "Characters/FirstPersonCharacter.h"
 #include "Components/BehaviorComponent.h"
+#include "BehaviorTree/BehaviorTreeComponent.h"
 
 UBTService_EvaluateThreats::UBTService_EvaluateThreats()
 {
@@ -33,3 +34,4 @@ void UBTService_EvaluateThreats::OnSearchStart(FBehaviorTreeSearchData& SearchDa
 void UBTService_EvaluateThreats::OnCeaseRelevant(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory)
 {
 }
+

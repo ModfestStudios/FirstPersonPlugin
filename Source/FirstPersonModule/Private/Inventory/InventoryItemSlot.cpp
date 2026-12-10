@@ -70,6 +70,8 @@ int32 UInventoryItemSlot::GetItemSlotSize() const
 {
 	switch (GetItemSize())
 	{
+		case EItemSize::ExtraSmall:
+			return 0; // Container accounting charges each complete group of four.
 		case EItemSize::ExtraLarge:
 			return INVENTORY_SLOT_SIZE_XLG;
 		case EItemSize::Large:

@@ -47,7 +47,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Inventory Slot")
 		EItemSize GetItemSize() const;
 	UFUNCTION(BlueprintPure, Category = "Inventory Slot")
-		int32 GetItemSlotSize() const;
+		int32 GetItemSlotSize() const; // XS costs are aggregated by the container.
 
 
 public:
