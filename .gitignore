@@ -64,6 +64,10 @@ Build/*/**
 # Don't ignore icon files in Build
 !Build/**/*.ico
 
+# Keep build scripts in source control
+!Build/Scripts/
+!Build/Scripts/**
+
 # Built data for maps
 *_BuiltData.uasset
 
