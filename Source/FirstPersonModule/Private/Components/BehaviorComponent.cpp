@@ -37,8 +37,10 @@ void UBehaviorComponent::InitBehaviorTree()
 void UBehaviorComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
     Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
     if (!CanEvaluate())
         return;
+
     PruneEvaluations();
     RefreshMotivations();
     RefreshPreferredTarget();
@@ -51,9 +53,12 @@ void UBehaviorComponent::EvaluateTargets(UTargetEvaluationProfile* TargetProfile
 
     if (!CanEvaluate())
         return;
+
     PruneEvaluations();
+
     for (auto& Pair : EvaluatedActors)
         Pair.Value.TargetPriority = FTargetPriorityEvaluation();
+
     if (TargetProfile && Senses)
     {
         for (AActor* Actor : Senses->GetDetectedActors())
@@ -68,6 +73,10 @@ void UBehaviorComponent::EvaluateTargets(UTargetEvaluationProfile* TargetProfile
 
             if (!UpdateObservation(Actor, Evaluation))
                 continue;
+
+            if (Observation.bHasObservedVitals && ((Observation.ObservedLifeState == ECharacterLifeState::Incapacitated && !TargetProfile->bScoreIncapacitated) || (Observation.ObservedLifeState == ECharacterLifeState::Dead && !TargetProfile->bScoreDead)))
+                continue;
+
             // Unknown health contributes zero without redistributing its weight to other factors.
             Score.Distance = TargetProfile->Distance.Evaluate(Evaluation.DistanceCm) * DistanceWeight;
             Score.Health = Observation.bHasObservedVitals ? TargetProfile->ObservedHealth.Evaluate(Observation.ObservedHealthFraction) * HealthWeight : 0;
@@ -78,6 +87,7 @@ void UBehaviorComponent::EvaluateTargets(UTargetEvaluationProfile* TargetProfile
             Score.EvaluatedAt = GetWorld()->GetTimeSeconds();
         }
     }
+
     RefreshMotivations();
     RefreshPreferredTarget();
 }
@@ -328,8 +338,12 @@ void UBehaviorComponent::EvaluateThreats(UThreatEvaluationProfile* ThreatProfile
         FThreatScoreDebugContribution DistanceDebug;
         FThreatScoreDebugContribution DamageDebug;
         const bool bHasDamageHistory = Evaluation.LastDamageTimestamp >= 0.0;
+        const FSensesEvaluation Observation = Senses->GetActorEvaluation(Actor);
 
         if (!UpdateObservation(Actor, Evaluation))
+            continue;
+
+        if (Observation.bHasObservedVitals && ((Observation.ObservedLifeState == ECharacterLifeState::Incapacitated && !ThreatProfile->bScoreIncapacitated) || (Observation.ObservedLifeState == ECharacterLifeState::Dead && !ThreatProfile->bScoreDead)))
             continue;
 
         Evaluation.Threat.Distance = ThreatProfile->bEvaluateDistance ? GetCurveScore(ThreatProfile->DistanceScore, Evaluation.DistanceCm) : 0.0f;
@@ -530,18 +544,12 @@ bool UBehaviorComponent::IsKnown(const FActorEvaluation& Evaluation) const
 
 void UBehaviorComponent::PruneEvaluations()
 {
-    APawn* Pawn = Cast<APawn>(GetOwner());
-    AFirstPersonAIController* Controller = Pawn ? Cast<AFirstPersonAIController>(Pawn->GetController()) : nullptr;
-
     for (auto It = EvaluatedActors.CreateIterator(); It; ++It)
     {
         FActorEvaluation& Evaluation = It.Value();
 
         if (!IsKnown(Evaluation) || (!IsFresh(Evaluation.TargetPriority.EvaluatedAt) && !IsFresh(Evaluation.Threat.EvaluatedAt)))
         {
-            if (Controller && Controller->GetTarget() == It.Key().Get())
-                Controller->SetTarget(nullptr);
-
             if (!Evaluation.Actor.IsValid() || Evaluation.LastDamageTimestamp < 0.0)
                 It.RemoveCurrent();
             else

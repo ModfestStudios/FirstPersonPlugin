@@ -52,7 +52,11 @@ void USensesComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
-	//EvaluateSensedActors(DeltaTime);	
+	for (auto It = LastSensedTimes.CreateIterator(); It; ++It)
+	{
+		if (!It.Key().IsValid())
+			It.RemoveCurrent();
+	}
 }
 
 void USensesComponent::EvaluateSenses(USensesEvaluationProfile* SensesProfile, float DeltaTime)
@@ -135,8 +139,21 @@ void USensesComponent::EvaluateVision(USensesEvaluationProfile* SensesProfile, f
 			Evaluation.LastSeenTime = GetWorld()->GetTimeSeconds();
 			Evaluation.LastSeenLocation = Actor->GetActorLocation();
 			Evaluation.bHasObservedVitals = Vitals != nullptr;
-			Evaluation.bObservedAlive = !Vitals || Vitals->GetLifeState() == ECharacterLifeState::Alive;
+			Evaluation.ObservedLifeState = Vitals ? Vitals->GetLifeState() : ECharacterLifeState::Alive;
+			Evaluation.bObservedAlive = Evaluation.ObservedLifeState == ECharacterLifeState::Alive;
 			Evaluation.ObservedHealthFraction = Vitals ? FMath::Clamp(Vitals->GetHealth() / FMath::Max(1.0f, Vitals->GetMaxHealth()), 0.0f, 1.0f) : 1.0f;
+		}
+
+		// Keep the observation for debugging, but exclude it from detection and stimulus refresh.
+		if (Evaluation.bHasObservedVitals && ((Evaluation.ObservedLifeState == ECharacterLifeState::Incapacitated && !SensesProfile->bScoreIncapacitated) || (Evaluation.ObservedLifeState == ECharacterLifeState::Dead && !SensesProfile->bScoreDead)))
+		{
+			Evaluation.bCurrentlySeen = false;
+			Evaluation.AwarenessState = EActorAwarenessState::Unaware;
+			Evaluation.SightStrength = 0.0f;
+		}
+		else if (bVisible)
+		{
+			RecordActorSensed(Actor);
 		}
 
 		if (Evaluation.LastSeenTime >= 0.0f)
@@ -152,6 +169,21 @@ void USensesComponent::EvaluateVision(USensesEvaluationProfile* SensesProfile, f
 int32 USensesComponent::GetNumOfActorsSensing()
 {
 	return SensedActors.Num();
+}
+
+void USensesComponent::RecordActorSensed(AActor* Actor)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority() || !GetWorld() || !IsValid(Actor) || Actor == GetOwner())
+		return;
+
+	LastSensedTimes.Add(Actor, GetWorld()->GetTimeSeconds());
+}
+
+double USensesComponent::GetLastSensedTime(AActor* Actor) const
+{
+	const double* Timestamp = IsValid(Actor) ? LastSensedTimes.Find(Actor) : nullptr;
+
+	return Timestamp ? *Timestamp : -1.0;
 }
 
 FSensesEvaluation USensesComponent::GetActorEvaluation(AActor* Actor) const

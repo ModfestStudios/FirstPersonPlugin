@@ -15,14 +15,14 @@ FString FTargetSelectionSettings::Describe() const
     const FString SubtypeName = StaticEnum<ESetTargetSubtype>()->GetDisplayNameTextByValue(int64(Subtype)).ToString();
     const FString PoolName = CandidatePoolSize == 0 ? TEXT("All") : FString::Printf(TEXT("Top %d"), CandidatePoolSize);
     const FString ModeName = StaticEnum<ETargetSelectionMode>()->GetDisplayNameTextByValue(int64(SelectionMode)).ToString();
-    const FString Bias = SelectionMode == ETargetSelectionMode::WeightedRandom ? FString::Printf(TEXT(" | Bias %.2f"), WeightBias) : TEXT("");
-    const TCHAR* Exclusion = bExcludeCurrentTarget ? TEXT(" | Exclude Current Target") : TEXT("");
+    const FString Bias = SelectionMode == ETargetSelectionMode::WeightedRandom ? FString::Printf(TEXT("\nBias: %.2f"), WeightBias) : TEXT("");
+    const TCHAR* Exclusion = bExcludeCurrentTarget ? TEXT("\nExclude Current Target") : TEXT("");
 
     if (!UsesSubtype())
         return MethodName;
 
     if (Method == ESetTargetType::Random)
-        return FString::Printf(TEXT("Random %s | All | Uniform%s"), *SubtypeName, Exclusion);
+        return FString::Printf(TEXT("Random %s\nPool: All (uniform)%s"), *SubtypeName, Exclusion);
 
-    return FString::Printf(TEXT("%s %s | %s | %s%s%s"), *MethodName, *SubtypeName, *PoolName, *ModeName, *Bias, Exclusion);
+    return FString::Printf(TEXT("%s %s\nPool: %s\nSelection: %s%s%s"), *MethodName, *SubtypeName, *PoolName, *ModeName, *Bias, Exclusion);
 }

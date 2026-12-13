@@ -1,4 +1,5 @@
 #include "AI/Decorators/BTDecorator_HasTarget.h"
+#include "AI/BehaviorTreeDescription.h"
 #include "AI/FirstPersonAIController.h"
 #include "Components/BehaviorComponent.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
@@ -7,7 +8,16 @@
 UBTDecorator_HasTarget::UBTDecorator_HasTarget()
 {
     NodeName = "Has Target";
-    Selection.Method = ESetTargetType::BehaviorComponentDecides;
+}
+
+void UBTDecorator_HasTarget::PostLoad()
+{
+    Super::PostLoad();
+
+    if (!bCheckCurrentTarget && Check == ETargetCheckType::CurrentTarget)
+        Check = ETargetCheckType::AnyEvaluatedTarget;
+
+    bCheckCurrentTarget = true;
 }
 
 //==================== CONDITIONS ====================
@@ -16,12 +26,24 @@ bool UBTDecorator_HasTarget::CalculateRawConditionValue(UBehaviorTreeComponent& 
     AFirstPersonAIController* Controller = Cast<AFirstPersonAIController>(OwnerComp.GetAIOwner());
     const UBehaviorComponent* Behavior = Controller ? Controller->GetPawnBehaviorComponent() : nullptr;
 
-    return bCheckCurrentTarget ? Controller && Controller->HasTarget() : Behavior && !Behavior->GetSelectionPool(Selection).IsEmpty();
+    switch (Check)
+    {
+    case ETargetCheckType::CurrentTarget:
+        return Controller && Controller->HasTarget();
+    case ETargetCheckType::CurrentOrEvaluated:
+        return (Controller && Controller->HasTarget()) || (Behavior && !Behavior->GetRankedTargets().IsEmpty());
+    case ETargetCheckType::AnyEvaluatedTarget:
+        return Behavior && !Behavior->GetRankedTargets().IsEmpty();
+    default:
+        return false;
+    }
 }
 
 FString UBTDecorator_HasTarget::GetStaticDescription() const
 {
-    return FString::Printf(TEXT("%sHas Target: %s"), IsInversed() ? TEXT("NOT ") : TEXT(""), bCheckCurrentTarget ? TEXT("Current Target") : *Selection.Describe());
+    const FString CheckName = StaticEnum<ETargetCheckType>()->GetDisplayNameTextByValue(int64(Check)).ToString();
+
+    return BTDescription::Wrap(FString::Printf(TEXT("%s%s"), IsInversed() ? TEXT("NOT ") : TEXT(""), *CheckName));
 }
 
 void UBTDecorator_HasTarget::DescribeRuntimeValues(const UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTDescriptionVerbosity::Type Verbosity, TArray<FString>& Values) const
@@ -29,11 +51,13 @@ void UBTDecorator_HasTarget::DescribeRuntimeValues(const UBehaviorTreeComponent&
     AFirstPersonAIController* Controller = Cast<AFirstPersonAIController>(OwnerComp.GetAIOwner());
     const UBehaviorComponent* Behavior = Controller ? Controller->GetPawnBehaviorComponent() : nullptr;
 
-    if (bCheckCurrentTarget)
+    if (Check == ETargetCheckType::CurrentTarget || Check == ETargetCheckType::CurrentOrEvaluated)
     {
-        Values.Add(FString::Printf(TEXT("Target: %s"), *GetNameSafe(Controller ? Controller->GetTarget() : nullptr)));
-        return;
+        Values.Add(BTDescription::Wrap(FString::Printf(TEXT("Target: %s"), *GetNameSafe(Controller ? Controller->GetTarget() : nullptr))));
     }
 
-    Values.Add(FString::Printf(TEXT("Available candidates: %d (no draw)"), Behavior ? Behavior->GetSelectionPool(Selection).Num() : 0));
+    if (Check == ETargetCheckType::AnyEvaluatedTarget || Check == ETargetCheckType::CurrentOrEvaluated)
+    {
+        Values.Add(BTDescription::Wrap(FString::Printf(TEXT("Eligible targets: %d"), Behavior ? Behavior->GetRankedTargets().Num() : 0)));
+    }
 }

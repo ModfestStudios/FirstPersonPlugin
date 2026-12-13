@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "BehaviorTree/BTDecorator.h"
+#include "AI/Decorators/BTDecorator_ObservedCondition.h"
 #include "Combat/Combat.h"
 #include "BTDecorator_CanAttack.generated.h"
 
@@ -14,7 +14,7 @@ UENUM()
 enum class EAttackRecencyRequirement : uint8 { NotUsedRecently, UsedRecently };
 
 UCLASS()
-class FIRSTPERSONMODULE_API UBTDecorator_CanAttack : public UBTDecorator
+class FIRSTPERSONMODULE_API UBTDecorator_CanAttack : public UBTDecorator_ObservedCondition
 {
     GENERATED_BODY()
 public:
@@ -54,6 +54,7 @@ public:
 
     // Lifecycle
     UBTDecorator_CanAttack();
+    virtual void PostLoad() override;
     virtual void InitializeFromAsset(UBehaviorTree& Asset) override;
 
     // Conditions and descriptions

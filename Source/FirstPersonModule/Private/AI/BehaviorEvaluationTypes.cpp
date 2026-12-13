@@ -20,7 +20,7 @@ FString FAIValueCondition::Describe() const
     const TCHAR* Operator = Comparison == EAIComparison::Greater ? TEXT(">") : Comparison == EAIComparison::GreaterOrEqual ? TEXT(">=") : Comparison == EAIComparison::Less ? TEXT("<") : TEXT("<=");
 
     if (Comparison == EAIComparison::BetweenInclusive)
-        return FString::Printf(TEXT("between %.2f and %.2f (inclusive)"), Threshold, UpperThreshold);
+        return FString::Printf(TEXT("[%.2f, %.2f] inclusive"), Threshold, UpperThreshold);
     return FString::Printf(TEXT("%s %.2f"), Operator, Threshold);
 }
 
@@ -61,7 +61,7 @@ FString FThreatFilter::Describe() const
     if ((bUseMinimumDistance && bUseMaximumDistance && MinimumDistance > MaximumDistance) || (bUseMinimumScore && bUseMaximumScore && MinimumScore > MaximumScore))
         Bounds.Add(TEXT("Invalid range: no matches"));
 
-    return Bounds.IsEmpty() ? TEXT("All known threats (no filters)") : FString::Join(Bounds, TEXT("; "));
+    return Bounds.IsEmpty() ? TEXT("No filters") : FString::Join(Bounds, TEXT("\n"));
 }
 
 float FWeightedEvaluationMetric::Evaluate(float Input) const

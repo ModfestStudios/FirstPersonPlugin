@@ -108,10 +108,12 @@ public:
 		float GetPlayerEnergyPercent();
 
 	//==================== DIGESTION ====================
+	UFUNCTION(BlueprintPure, Category = "Player Stats|Digestion", meta = (ToolTip = "Current raw stomach fullness from the owning player's Vitals component."))
+		float GetPlayerStomachFullness();
 	UFUNCTION(BlueprintPure, Category = "Player Stats|Digestion", meta = (ToolTip = "Stomach fill relative to StomachFullThreshold, clamped to 0-1. At or above full returns 1."))
-		float GetPlayerStomachCapacityNormalized();
+		float GetPlayerStomachFullnessNormalized();
 	UFUNCTION(BlueprintPure, Category = "Player Stats|Digestion", meta = (ToolTip = "Stomach fill percentage from 0-100, relative to MaxStomachCapacity."))
-		float GetPlayerStomachCapacityPercent();
+		float GetPlayerStomachFullnessPercent();
 
 	//==================== TEMPERATURE ====================
 	UFUNCTION(BlueprintPure, Category = "Player Stats")

@@ -21,9 +21,13 @@ public:
 		FName Name = FName("Generic Attack");
 	UPROPERTY(EditDefaultsOnly, Category = "Attack")
 		EAttackCategory Category = EAttackCategory::Melee;
-	/*damage applied once per actor during each execution of this attack*/
-	UPROPERTY(EditDefaultsOnly, Category = "Attack", meta = (ClampMin = "0"))
-		float DamageAmount = 10.0f;
+	// Damage is applied once per actor during each execution of this attack.
+	UPROPERTY(EditDefaultsOnly, Category = "Attack")
+		bool bRandomizeDamage = false;
+	UPROPERTY(EditDefaultsOnly, Category = "Attack", meta = (ClampMin = "0", EditCondition = "!bRandomizeDamage", EditConditionHides))
+		float Damage = 10.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Attack", meta = (ClampMin = "0", ClampMax = "2147483647", EditCondition = "bRandomizeDamage", EditConditionHides, ToolTip = "Inclusive whole-number damage range, rolled once per victim per attack execution. Bounds round to the nearest nonnegative integer. Reversed bounds use the minimum for both ends."))
+		FVector2D DamageRange = FVector2D(5.0, 15.0);
 
 		/*the min/max range of the attack*/
 	UPROPERTY(EditDefaultsOnly, Category = "Attack")

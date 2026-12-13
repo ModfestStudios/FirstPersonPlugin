@@ -127,14 +127,21 @@ float UPlayerHealthWidget::GetPlayerEnergyPercent()
 }
 
 //==================== DIGESTION ====================
-float UPlayerHealthWidget::GetPlayerStomachCapacityNormalized()
+float UPlayerHealthWidget::GetPlayerStomachFullness()
 {
 	const UVitalsComponent* Vitals = GetVitalsComponent();
 
-	return Vitals ? Vitals->GetStomachCapacityNormalized() : 0.0f;
+	return Vitals ? Vitals->GetStomachFullness() : 0.0f;
 }
 
-float UPlayerHealthWidget::GetPlayerStomachCapacityPercent()
+float UPlayerHealthWidget::GetPlayerStomachFullnessNormalized()
+{
+	const UVitalsComponent* Vitals = GetVitalsComponent();
+
+	return Vitals ? Vitals->GetStomachFullnessNormalized() : 0.0f;
+}
+
+float UPlayerHealthWidget::GetPlayerStomachFullnessPercent()
 {
 	const UVitalsComponent* Vitals = GetVitalsComponent();
 

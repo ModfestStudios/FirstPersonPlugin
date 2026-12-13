@@ -2,6 +2,7 @@
 
 
 #include "AI/Services/BTService_EvaluateThreats.h"
+#include "AI/BehaviorTreeDescription.h"
 #include "AI/FirstPersonAIController.h"
 #include "Characters/FirstPersonCharacter.h"
 #include "Components/BehaviorComponent.h"
@@ -33,5 +34,11 @@ void UBTService_EvaluateThreats::OnSearchStart(FBehaviorTreeSearchData& SearchDa
 
 void UBTService_EvaluateThreats::OnCeaseRelevant(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory)
 {
+}
+
+// Descriptions
+FString UBTService_EvaluateThreats::GetStaticDescription() const
+{
+    return BTDescription::Wrap(GetStaticServiceDescription());
 }
 

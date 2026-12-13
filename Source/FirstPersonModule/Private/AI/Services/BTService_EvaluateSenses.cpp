@@ -2,6 +2,7 @@
 
 
 #include "AI/Services/BTService_EvaluateSenses.h"
+#include "AI/BehaviorTreeDescription.h"
 #include "AI/FirstPersonAIController.h"
 #include "Characters/FirstPersonCharacter.h"
 #include "Components/SensesComponent.h"
@@ -45,6 +46,12 @@ void UBTService_EvaluateSenses::OnCeaseRelevant(UBehaviorTreeComponent& OwnerCom
 {
 }
 
+// Descriptions
+FString UBTService_EvaluateSenses::GetStaticDescription() const
+{
+    return BTDescription::Wrap(GetStaticServiceDescription());
+}
+
 void UBTService_EvaluateSenses::DescribeRuntimeValues(const UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTDescriptionVerbosity::Type Verbosity, TArray<FString>& Values) const
 {
 	AFirstPersonAIController* AIController = Cast<AFirstPersonAIController>(OwnerComp.GetAIOwner());
@@ -54,8 +61,8 @@ void UBTService_EvaluateSenses::DescribeRuntimeValues(const UBehaviorTreeCompone
 		return;
 
 	int32 NumActorsSensed = SensesComponent->GetNumOfActorsSensing();
-	FString RuntimeString = FString("Actors Being Sensed: ") + FString::FromInt(NumActorsSensed);
+	FString RuntimeString = FString("Sensed: ") + FString::FromInt(NumActorsSensed);
 
-	Values.Add(RuntimeString);
+	Values.Add(BTDescription::Wrap(RuntimeString));
 }
 

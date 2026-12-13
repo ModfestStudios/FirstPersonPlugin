@@ -143,6 +143,8 @@ public:
         float TargetSwitchMargin = 10;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Behavior|Targets", meta=(ClampMin="0", Units="s"))
         float MinimumTargetCommitment = 1;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Behavior|Targets", meta=(ClampMin="0", Units="s", ToolTip="Clear Current Target after this many seconds without any sense refreshing it. Independent of evaluation freshness."))
+        float TargetLostTimeout = 5.0f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Behavior|Knowledge", meta=(ClampMin="0.01", Units="s"))
         float EvaluationLifetime = 2;
     

@@ -1,4 +1,5 @@
 #include "AI/Decorators/BTDecorator_CheckMotivation.h"
+#include "AI/BehaviorTreeDescription.h"
 #include "AI/FirstPersonAIController.h"
 #include "Components/BehaviorComponent.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
@@ -18,5 +19,5 @@ bool UBTDecorator_CheckMotivation::CalculateRawConditionValue(UBehaviorTreeCompo
 
 FString UBTDecorator_CheckMotivation::GetStaticDescription() const
 {
-    return FString::Printf(TEXT("%sMotivated: %s"), IsInversed() ? TEXT("NOT ") : TEXT(""), *Motivation.ToString());
+    return BTDescription::Wrap(FString::Printf(TEXT("%sMotivated:\n%s"), IsInversed() ? TEXT("NOT ") : TEXT(""), *Motivation.ToString()));
 }

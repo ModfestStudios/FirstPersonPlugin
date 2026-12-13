@@ -2,6 +2,7 @@
 
 
 #include "AI/Services/BTService_EvaluateTargets.h"
+#include "AI/BehaviorTreeDescription.h"
 #include "AI/TargetEvaluationProfile.h"
 #include "AI/FirstPersonAIController.h"
 #include "Components/BehaviorComponent.h"
@@ -35,6 +36,12 @@ void UBTService_EvaluateTargets::OnSearchStart(FBehaviorTreeSearchData& SearchDa
 void UBTService_EvaluateTargets::OnCeaseRelevant(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory)
 {
 
+}
+
+// Descriptions
+FString UBTService_EvaluateTargets::GetStaticDescription() const
+{
+    return BTDescription::Wrap(GetStaticServiceDescription());
 }
 
 void UBTService_EvaluateTargets::DescribeRuntimeValues(const UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTDescriptionVerbosity::Type Verbosity, TArray<FString>& Values) const

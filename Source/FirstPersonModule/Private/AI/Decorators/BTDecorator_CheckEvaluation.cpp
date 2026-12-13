@@ -1,4 +1,5 @@
 #include "AI/Decorators/BTDecorator_CheckEvaluation.h"
+#include "AI/BehaviorTreeDescription.h"
 #include "AI/FirstPersonAIController.h"
 #include "Components/BehaviorComponent.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
@@ -25,7 +26,7 @@ FString UBTDecorator_CheckEvaluation::GetStaticDescription() const
     Settings.Method = Selection;
     Settings.Subtype = Subtype;
 
-    return FString::Printf(TEXT("%s%s: %s %s"), IsInversed() ? TEXT("NOT ") : TEXT(""), bCheckCurrentTarget ? TEXT("Current Target") : *Settings.Describe(), *StaticEnum<EEvaluationValue>()->GetDisplayNameTextByValue(int64(Value)).ToString(), *Condition.Describe());
+    return BTDescription::Wrap(FString::Printf(TEXT("%s%s\n%s\n%s"), IsInversed() ? TEXT("NOT ") : TEXT(""), bCheckCurrentTarget ? TEXT("Current Target") : *Settings.Describe(), *StaticEnum<EEvaluationValue>()->GetDisplayNameTextByValue(int64(Value)).ToString(), *Condition.Describe()));
 }
 
 void UBTDecorator_CheckEvaluation::DescribeRuntimeValues(const UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTDescriptionVerbosity::Type Verbosity, TArray<FString>& Values) const
@@ -33,7 +34,7 @@ void UBTDecorator_CheckEvaluation::DescribeRuntimeValues(const UBehaviorTreeComp
     float Result = 0;
     const bool bValid = ReadValue(OwnerComp, Result);
 
-    Values.Add(bValid ? FString::Printf(TEXT("Current: %.2f"), Result) : TEXT("No fresh evaluation"));
+    Values.Add(BTDescription::Wrap(bValid ? FString::Printf(TEXT("Current: %.2f"), Result) : TEXT("No fresh evaluation")));
 }
 
 bool UBTDecorator_CheckEvaluation::ReadValue(const UBehaviorTreeComponent& OwnerComp, float& Result) const

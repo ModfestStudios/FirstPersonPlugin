@@ -217,24 +217,24 @@ bool FVitalsNeedsRangesTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Invalid energy reference"), F.Vitals->GetEnergyPercent(), 0.0f);
     F.SetProperty(TEXT("NormalHydration"), 0);
     TestEqual(TEXT("Invalid hydration reference"), F.Vitals->GetHydrationPercent(), 0.0f);
-    TestEqual(TEXT("User stomach fill preserved"), F.Vitals->GetStomachCapacity(), 1400.0f);
+    TestEqual(TEXT("User stomach fill preserved"), F.Vitals->GetStomachFullness(), 1400.0f);
     TestEqual(TEXT("Stomach percentage uses scalar scaffold"), F.Vitals->GetStomachCapacityPercent(), 70.0f);
     F.SetProperty(TEXT("Energy"), 1000);
-    F.SetProperty(TEXT("StomachCapacity"), 0);
+    F.SetProperty(TEXT("StomachFullness"), 0);
     TestEqual(TEXT("Empty stomach exposes energy deficit as hunger"), F.Read(EVitalType::Hunger), 80.0f);
-    F.SetProperty(TEXT("StomachCapacity"), 750);
+    F.SetProperty(TEXT("StomachFullness"), 750);
     TestEqual(TEXT("Half-full stomach halves hunger"), F.Read(EVitalType::Hunger), 40.0f);
-    F.SetProperty(TEXT("StomachCapacity"), 1500);
+    F.SetProperty(TEXT("StomachFullness"), 1500);
     TestEqual(TEXT("Full stomach suppresses hunger"), F.Read(EVitalType::Hunger), 0.0f);
-    F.SetProperty(TEXT("StomachCapacity"), 2000);
+    F.SetProperty(TEXT("StomachFullness"), 2000);
     TestEqual(TEXT("Overfull stomach does not create negative hunger"), F.Read(EVitalType::Hunger), 0.0f);
-    F.SetProperty(TEXT("StomachCapacity"), 0);
+    F.SetProperty(TEXT("StomachFullness"), 0);
     F.SetProperty(TEXT("Energy"), 5000);
     TestEqual(TEXT("Full energy suppresses hunger with an empty stomach"), F.Read(EVitalType::Hunger), 0.0f);
     F.SetProperty(TEXT("Energy"), 0);
     TestEqual(TEXT("Empty energy and stomach reach maximum hunger"), F.Read(EVitalType::Hunger), 100.0f);
     F.Vitals->TickComponent(2, LEVELTICK_All, nullptr);
-    TestEqual(TEXT("Digestion synchronizes empty contents to zero fill"), F.Vitals->GetStomachCapacity(), 0.0f);
+    TestEqual(TEXT("Digestion synchronizes empty contents to zero fill"), F.Vitals->GetStomachFullness(), 0.0f);
     F.SetProperty(TEXT("Energy"), 299);
     F.Character->SetRole(ROLE_SimulatedProxy);
     TestEqual(TEXT("Client derives condition from replicated energy without cache"), F.Vitals->GetEnergyCondition(), EEnergyCondition::Critical);
@@ -323,7 +323,7 @@ bool FVitalsDigestionTest::RunTest(const FString& Parameters)
             TestTrue(TEXT("Equal share of one base rate"), FMath::IsNearlyEqual(Content.RemainingVolume, 100.0f - 1.7f / Count, 0.001f));
         }
 
-        TestTrue(TEXT("Stomach fill follows contents"), FMath::IsNearlyEqual(F.Vitals->GetStomachCapacity(), Count * 100.0f - 1.7f, 0.001f));
+        TestTrue(TEXT("Stomach fill follows contents"), FMath::IsNearlyEqual(F.Vitals->GetStomachFullness(), Count * 100.0f - 1.7f, 0.001f));
         TestTrue(TEXT("Proportional calories absorbed"), FMath::IsNearlyEqual(F.Read(EVitalType::Energy), 1003.4f, 0.001f));
         TestTrue(TEXT("Proportional water absorbed"), FMath::IsNearlyEqual(F.Read(EVitalType::Hydration), 1005.1f, 0.001f));
     }
@@ -365,7 +365,7 @@ bool FVitalsDigestionTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Entire water content absorbed"), F.Read(EVitalType::Hydration), 1300.0f);
     F.Calculate(TEXT("DigestStomach"), 1000);
     TestEqual(TEXT("No double absorption"), F.Read(EVitalType::Energy), 1200.0f);
-    TestEqual(TEXT("Empty stomach fill"), F.Vitals->GetStomachCapacity(), 0.0f);
+    TestEqual(TEXT("Empty stomach fill"), F.Vitals->GetStomachFullness(), 0.0f);
     Contents.Init(Food, 1);
     F.SetProperty(TEXT("Energy"), 4999);
     F.SetProperty(TEXT("Hydration"), 4999);
@@ -376,6 +376,89 @@ bool FVitalsDigestionTest::RunTest(const FString& Parameters)
     F.Vitals->SetHealth(0);
     F.Calculate(TEXT("DigestStomach"), 1);
     TestEqual(TEXT("Dead digestion blocked"), Contents[0].RemainingVolume, 100.0f);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVitalsStartingFullnessTest, "FirstPerson.Vitals.StartingFullnessAndFood", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVitalsStartingFullnessTest::RunTest(const FString& Parameters)
+{
+    VitalsNeedsTests::FFixture F;
+    FStomachContent Food;
+    FArrayProperty* ContentsProperty = FindFProperty<FArrayProperty>(UVitalsComponent::StaticClass(), TEXT("StomachContent"));
+    TArray<FStomachContent>& Contents = *ContentsProperty->ContainerPtrToValuePtr<TArray<FStomachContent>>(F.Vitals);
+
+    Food.RemainingVolume = 200.0f;
+    Food.RemainingCalories = 400.0f;
+    Food.RemainingWater = 600.0f;
+    F.SetProperty(TEXT("StomachFullness"), 800.0f);
+    F.SetProperty(TEXT("Energy"), 1000.0f);
+    F.SetProperty(TEXT("Hydration"), 1000.0f);
+    F.SetProperty(TEXT("DigestionBaseRate"), 20.0f);
+    TestFalse(TEXT("Food before initialization rejected"), F.Vitals->AddStomachContent(Food));
+    F.Character->DispatchBeginPlay();
+    TestEqual(TEXT("Configured fullness retained at spawn"), F.Vitals->GetStomachFullness(), 800.0f);
+    TestTrue(TEXT("Starting fullness needs no food entries"), Contents.IsEmpty());
+    F.Calculate(TEXT("DigestStomach"), 1.0f);
+    TestEqual(TEXT("Starting fullness digests gradually"), F.Vitals->GetStomachFullness(), 780.0f);
+    TestEqual(TEXT("Starting volume grants no energy"), F.Read(EVitalType::Energy), 1000.0f);
+    TestEqual(TEXT("Starting volume grants no water"), F.Read(EVitalType::Hydration), 1000.0f);
+    TestTrue(TEXT("Food accepted"), F.Vitals->AddStomachContent(Food));
+    TestEqual(TEXT("Food increases total immediately"), F.Vitals->GetStomachFullness(), 980.0f);
+    F.Calculate(TEXT("DigestStomach"), 1.0f);
+    TestEqual(TEXT("Initial volume and food share one base rate"), F.Vitals->GetStomachFullness(), 960.0f);
+    TestEqual(TEXT("Food receives half of digestion rate"), Contents[0].RemainingVolume, 190.0f);
+    TestEqual(TEXT("Only food grants energy"), F.Read(EVitalType::Energy), 1020.0f);
+    TestEqual(TEXT("Only food grants water"), F.Read(EVitalType::Hydration), 1030.0f);
+    Food.RemainingVolume = 1041.0f;
+    TestFalse(TEXT("Oversized portion rejected"), F.Vitals->AddStomachContent(Food));
+    TestEqual(TEXT("Rejected portion leaves fullness unchanged"), F.Vitals->GetStomachFullness(), 960.0f);
+    Food.RemainingVolume = 1040.0f;
+    TestTrue(TEXT("Exact remaining capacity accepted"), F.Vitals->AddStomachContent(Food));
+    TestEqual(TEXT("Total includes initial volume at capacity"), F.Vitals->GetStomachFullness(), 2000.0f);
+    F.Character->SetRole(ROLE_SimulatedProxy);
+    F.Calculate(TEXT("DigestStomach"), 1000.0f);
+    TestEqual(TEXT("Client cannot digest initial volume"), F.Vitals->GetStomachFullness(), 2000.0f);
+    F.Character->SetRole(ROLE_Authority);
+    F.Calculate(TEXT("DigestStomach"), 1000.0f);
+    TestEqual(TEXT("All volume eventually empties"), F.Vitals->GetStomachFullness(), 0.0f);
+    TestTrue(TEXT("All food entries removed"), Contents.IsEmpty());
+    F.Character->SetRole(ROLE_SimulatedProxy);
+    TestFalse(TEXT("Client cannot add food"), F.Vitals->AddStomachContent(Food));
+    F.Character->SetRole(ROLE_Authority);
+    Food.RemainingVolume = std::numeric_limits<float>::quiet_NaN();
+    TestFalse(TEXT("Invalid volume rejected"), F.Vitals->AddStomachContent(Food));
+    Food.RemainingVolume = 100.0f;
+    Food.RemainingCalories = -1.0f;
+    TestFalse(TEXT("Negative nutrients rejected"), F.Vitals->AddStomachContent(Food));
+    Food.RemainingCalories = 0.0f;
+    Food.DigestionRateMultiplier = std::numeric_limits<float>::infinity();
+    TestFalse(TEXT("Invalid digestion multiplier rejected"), F.Vitals->AddStomachContent(Food));
+    Food.DigestionRateMultiplier = 1.0f;
+    F.Vitals->SetHealth(0.0f);
+    TestFalse(TEXT("Dead owner cannot add food"), F.Vitals->AddStomachContent(Food));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVitalsFullnessSpawnRangeTest, "FirstPerson.Vitals.FullnessSpawnRanges", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVitalsFullnessSpawnRangeTest::RunTest(const FString& Parameters)
+{
+    const TArray<FVector2D> Ranges = { FVector2D(300.0, 700.0), FVector2D(6000.0, 7000.0), FVector2D(900.0, 100.0), FVector2D(-200.0, -100.0), FVector2D(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()) };
+    const TArray<FVector2D> ExpectedRanges = { FVector2D(300.0, 700.0), FVector2D(2000.0, 2000.0), FVector2D(900.0, 900.0), FVector2D(0.0, 0.0), FVector2D(0.0, 0.0) };
+
+    for (int32 Index = 0; Index < Ranges.Num(); ++Index)
+    {
+        VitalsNeedsTests::FFixture F;
+        FStructProperty* RangeProperty = FindFProperty<FStructProperty>(UVitalsComponent::StaticClass(), TEXT("StomachFullnessRange"));
+        FBoolProperty* RandomizeProperty = FindFProperty<FBoolProperty>(UVitalsComponent::StaticClass(), TEXT("bRandomizeStomachFullness"));
+
+        *RangeProperty->ContainerPtrToValuePtr<FVector2D>(F.Vitals) = Ranges[Index];
+        RandomizeProperty->SetPropertyValue_InContainer(F.Vitals, true);
+        F.Character->DispatchBeginPlay();
+        TestTrue(TEXT("Spawn fullness stays in sanitized range"), F.Vitals->GetStomachFullness() >= ExpectedRanges[Index].X && F.Vitals->GetStomachFullness() <= ExpectedRanges[Index].Y);
+        F.Calculate(TEXT("DigestStomach"), 0.0f);
+        TestTrue(TEXT("Zero elapsed time retains starting fullness"), F.Vitals->GetStomachFullness() >= ExpectedRanges[Index].X && F.Vitals->GetStomachFullness() <= ExpectedRanges[Index].Y);
+    }
+
     return true;
 }
 #endif

@@ -8,9 +8,12 @@
 #include "AI/ThreatEvaluationProfile.h"
 #include "AI/SensesEvaluationProfile.h"
 #include "AI/Tasks/BTTask_SetTarget.h"
+#include "AI/Tasks/BTTask_ClearTarget.h"
+#include "AI/Tasks/BTTask_SetVitals.h"
 #include "AI/Services/BTService_EvaluateThreats.h"
 #include "AI/Decorators/BTDecorator_CheckVitals.h"
 #include "AI/Decorators/BTDecorator_HasTarget.h"
+#include "AI/Decorators/BTDecorator_IsTargetDead.h"
 #include "AI/Decorators/BTDecorator_HasThreat.h"
 #include "AI/Decorators/BTDecorator_CheckEvaluation.h"
 #include "Components/BehaviorComponent.h"
@@ -88,6 +91,304 @@ struct FFixture
 };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAISetVitalsTest, "FirstPerson.AI.SetVitals", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAISetVitalsTest::RunTest(const FString& Parameters)
+{
+    AIFoundationTests::FFixture F;
+    UBehaviorTreeComponent* BT = NewObject<UBehaviorTreeComponent>(F.Controller);
+    UBTTask_SetVitals* Task = NewObject<UBTTask_SetVitals>();
+    UVitalsComponent* Vitals = F.Pawn->GetVitalsComponent();
+    TArray<FStomachContent>& Contents = *FindFProperty<FArrayProperty>(UVitalsComponent::StaticClass(), TEXT("StomachContent"))->ContainerPtrToValuePtr<TArray<FStomachContent>>(Vitals);
+    FCharacterVitalsState* State = FindFProperty<FStructProperty>(UVitalsComponent::StaticClass(), TEXT("VitalsState"))->ContainerPtrToValuePtr<FCharacterVitalsState>(Vitals);
+    FStomachContent Food;
+    float ReadValue = 0.0f;
+    const auto Set = [&](ESetVitalType Vital, float Value)
+    {
+        Task->Vital = Vital;
+        Task->Value = Value;
+        return Task->ExecuteTask(*BT, nullptr);
+    };
+
+    BT->RegisterComponent();
+    TestFalse(TEXT("Exact mode defaults on"), Task->bRandomizeValue);
+    TestEqual(TEXT("Fullness cannot precede initialization"), Set(ESetVitalType::StomachFullness, 500), EBTNodeResult::Failed);
+    F.Pawn->DispatchBeginPlay();
+    TestEqual(TEXT("Energy task succeeds"), Set(ESetVitalType::Energy, 3500), EBTNodeResult::Succeeded);
+    Vitals->TryGetVitalValue(EVitalType::Energy, false, ReadValue);
+    TestEqual(TEXT("Energy uses raw units"), ReadValue, 3500.0f);
+    Set(ESetVitalType::Health, 50);
+    TestEqual(TEXT("Health applies through setter"), Vitals->GetHealth(), 50.0f);
+    Set(ESetVitalType::Health, 500);
+    TestEqual(TEXT("Health clamps at maximum"), Vitals->GetHealth(), Vitals->GetMaxHealth());
+    Set(ESetVitalType::Hydration, 2500);
+    Vitals->TryGetVitalValue(EVitalType::Hydration, false, ReadValue);
+    TestEqual(TEXT("Hydration uses raw units"), ReadValue, 2500.0f);
+    Set(ESetVitalType::Fatigue, 150);
+    Vitals->TryGetVitalValue(EVitalType::Fatigue, false, ReadValue);
+    TestEqual(TEXT("Fatigue clamps at 100"), ReadValue, 100.0f);
+    Set(ESetVitalType::Temperature, 38.5f);
+    Vitals->TryGetVitalValue(EVitalType::Temperature, false, ReadValue);
+    TestEqual(TEXT("Temperature retains decimals"), ReadValue, 38.5f);
+    Set(ESetVitalType::ReserveStamina, 30);
+    Set(ESetVitalType::Stamina, 80);
+    TestEqual(TEXT("Stamina respects reserve"), Vitals->GetCurrentStamina(), 30.0f);
+    Set(ESetVitalType::ReserveStamina, 100);
+    Set(ESetVitalType::Stamina, 80);
+    TestEqual(TEXT("Stamina can be restored after reserve"), Vitals->GetCurrentStamina(), 80.0f);
+    Set(ESetVitalType::StomachFullness, 500);
+    Food.RemainingVolume = 200;
+    Food.RemainingCalories = 400;
+    Food.RemainingWater = 100;
+    TestTrue(TEXT("Food still fits after synthetic fullness"), Vitals->AddStomachContent(Food));
+    Set(ESetVitalType::StomachFullness, 600);
+    TestEqual(TEXT("Fullness setter sets total, not extra volume"), Vitals->GetStomachFullness(), 600.0f);
+    TestEqual(TEXT("Synthetic fullness adjusts around food"), FindFProperty<FFloatProperty>(UVitalsComponent::StaticClass(), TEXT("InitialStomachFullness"))->GetPropertyValue_InContainer(Vitals), 400.0f);
+    Set(ESetVitalType::StomachFullness, 0);
+    TestEqual(TEXT("Real food cannot be erased by fullness setter"), Vitals->GetStomachFullness(), 200.0f);
+    TestEqual(TEXT("Food calories preserved"), Contents[0].RemainingCalories, 400.0f);
+    Task->Vital = ESetVitalType::Temperature;
+    Task->bRandomizeValue = true;
+    Task->ValueRange = FVector2D(39, 37);
+
+    for (int32 Index = 0; Index < 32; ++Index)
+    {
+        TestEqual(TEXT("Random range succeeds"), Task->ExecuteTask(*BT, nullptr), EBTNodeResult::Succeeded);
+        Vitals->TryGetVitalValue(EVitalType::Temperature, false, ReadValue);
+        TestTrue(TEXT("Reversed range is reordered"), ReadValue >= 37 && ReadValue <= 39);
+    }
+
+    Task->ValueRange = FVector2D(38.25, 38.25);
+    Task->ExecuteTask(*BT, nullptr);
+    Vitals->TryGetVitalValue(EVitalType::Temperature, false, ReadValue);
+    TestEqual(TEXT("Equal endpoints give exact value"), ReadValue, 38.25f);
+    Task->ValueRange.X = std::numeric_limits<double>::quiet_NaN();
+    TestEqual(TEXT("Nonfinite range rejected"), Task->ExecuteTask(*BT, nullptr), EBTNodeResult::Failed);
+    Task->bRandomizeValue = false;
+    TestEqual(TEXT("Invalid inactive range ignored"), Set(ESetVitalType::Energy, 1234), EBTNodeResult::Succeeded);
+    TestEqual(TEXT("Nonfinite exact value rejected"), Set(ESetVitalType::Energy, std::numeric_limits<float>::quiet_NaN()), EBTNodeResult::Failed);
+    F.Pawn->SetRole(ROLE_SimulatedProxy);
+    TestEqual(TEXT("Client pawn cannot mutate vitals"), Set(ESetVitalType::Energy, 10), EBTNodeResult::Failed);
+    F.Pawn->SetRole(ROLE_Authority);
+    Vitals->TryGetVitalValue(EVitalType::Energy, false, ReadValue);
+    TestEqual(TEXT("Rejected assignments preserve energy"), ReadValue, 1234.0f);
+    State->LifeState = ECharacterLifeState::Incapacitated;
+    TestEqual(TEXT("Health task cannot revive incapacitated owner"), Set(ESetVitalType::Health, 100), EBTNodeResult::Failed);
+    State->LifeState = ECharacterLifeState::Dead;
+    TestEqual(TEXT("Dead owner cannot be restored through task"), Set(ESetVitalType::Health, 100), EBTNodeResult::Failed);
+    F.Controller->UnPossess();
+    TestEqual(TEXT("Missing pawn fails"), Set(ESetVitalType::Energy, 100), EBTNodeResult::Failed);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAIProfileLifeStateFiltersTest, "FirstPerson.AI.ProfileLifeStateFilters", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAIProfileLifeStateFiltersTest::RunTest(const FString& Parameters)
+{
+    AIFoundationTests::FFixture F;
+    AFirstPersonCharacter* Target = F.Spawn(100);
+    UVitalsComponent* Vitals = Target->GetVitalsComponent();
+    FCharacterVitalsState* State = FindFProperty<FStructProperty>(UVitalsComponent::StaticClass(), TEXT("VitalsState"))->ContainerPtrToValuePtr<FCharacterVitalsState>(Vitals);
+    FActorEvaluation Evaluation;
+
+    TestFalse(TEXT("Senses defaults exclude incapacitated and dead"), F.SenseProfile->bScoreIncapacitated || F.SenseProfile->bScoreDead);
+    TestFalse(TEXT("Threat defaults exclude incapacitated and dead"), F.ThreatProfile->bScoreIncapacitated || F.ThreatProfile->bScoreDead);
+    TestFalse(TEXT("Target defaults exclude incapacitated and dead"), F.TargetProfile->bScoreIncapacitated || F.TargetProfile->bScoreDead);
+    F.Behavior->bRequireObservedAlive = false;
+    F.Controller->SetTarget(Target);
+    F.Behavior->RecordDamage(nullptr, Target, 10.0f);
+
+    for (ECharacterLifeState LifeState : { ECharacterLifeState::Alive, ECharacterLifeState::Incapacitated, ECharacterLifeState::Dead })
+    {
+        State->LifeState = LifeState;
+
+        for (int32 Mask = 0; Mask < 4; ++Mask)
+        {
+            const bool bIncapacitated = (Mask & 1) != 0;
+            const bool bDead = (Mask & 2) != 0;
+            const bool bExpected = LifeState == ECharacterLifeState::Alive || (LifeState == ECharacterLifeState::Incapacitated && bIncapacitated) || (LifeState == ECharacterLifeState::Dead && bDead);
+
+            F.SenseProfile->bScoreIncapacitated = bIncapacitated;
+            F.SenseProfile->bScoreDead = bDead;
+            F.ThreatProfile->bScoreIncapacitated = true;
+            F.ThreatProfile->bScoreDead = true;
+            F.TargetProfile->bScoreIncapacitated = true;
+            F.TargetProfile->bScoreDead = true;
+            F.Evaluate();
+            TestEqual(TEXT("Senses filter controls detected pool"), F.Senses->GetDetectedActors().Contains(Target), bExpected);
+            TestEqual(TEXT("Senses filter gates downstream threats"), F.Behavior->GetThreats().Contains(Target), bExpected);
+            TestEqual(TEXT("Senses filter gates downstream targets"), !F.Behavior->GetRankedTargets().IsEmpty(), bExpected);
+
+            F.SenseProfile->bScoreIncapacitated = true;
+            F.SenseProfile->bScoreDead = true;
+            F.ThreatProfile->bScoreIncapacitated = bIncapacitated;
+            F.ThreatProfile->bScoreDead = bDead;
+            F.Evaluate();
+            TestEqual(TEXT("Threat filter applies independently"), F.Behavior->GetThreats().Contains(Target), bExpected);
+            TestFalse(TEXT("Threat filtering preserves target scoring"), F.Behavior->GetRankedTargets().IsEmpty());
+
+            F.ThreatProfile->bScoreIncapacitated = true;
+            F.ThreatProfile->bScoreDead = true;
+            F.TargetProfile->bScoreIncapacitated = bIncapacitated;
+            F.TargetProfile->bScoreDead = bDead;
+            F.Evaluate();
+            TestEqual(TEXT("Target filter applies independently"), !F.Behavior->GetRankedTargets().IsEmpty(), bExpected);
+            TestTrue(TEXT("Target filtering preserves threat scoring"), F.Behavior->GetThreats().Contains(Target));
+            TestEqual(TEXT("Observation distinguishes life states"), F.Senses->GetActorEvaluation(Target).ObservedLifeState, LifeState);
+            TestTrue(TEXT("Evaluation filters never clear Current Target"), F.Controller->GetTarget() == Target);
+        }
+    }
+
+    F.Behavior->bRequireObservedAlive = true;
+    F.Evaluate();
+    TestTrue(TEXT("Behavior alive requirement still excludes allowed dead targets"), F.Behavior->GetRankedTargets().IsEmpty());
+    F.Behavior->bRequireObservedAlive = false;
+    F.ThreatProfile->bScoreDead = false;
+    F.TargetProfile->bScoreDead = false;
+    F.Evaluate();
+    TestTrue(TEXT("Damage history remains available"), F.Behavior->GetEvaluation(Target, Evaluation));
+    TestEqual(TEXT("Filtering preserves accumulated damage"), Evaluation.TotalAccumulatedDamage, 10.0f);
+    TestTrue(TEXT("Filtered threat score is invalidated immediately"), Evaluation.Threat.EvaluatedAt < 0);
+    TestTrue(TEXT("Filtered target score is invalidated immediately"), Evaluation.TargetPriority.EvaluatedAt < 0);
+
+    // An unseen life-state change must not leak into profile scoring.
+    State->LifeState = ECharacterLifeState::Alive;
+    F.Evaluate();
+    State->LifeState = ECharacterLifeState::Dead;
+    F.Behavior->EvaluateTargets(F.TargetProfile, 0.1f);
+    F.Behavior->EvaluateThreats(F.ThreatProfile, 0.1f);
+    TestFalse(TEXT("Targets use observed life state until senses refresh"), F.Behavior->GetRankedTargets().IsEmpty());
+    TestTrue(TEXT("Threats use observed life state until senses refresh"), F.Behavior->GetThreats().Contains(Target));
+    F.Evaluate();
+    TestTrue(TEXT("Fresh death observation filters targets"), F.Behavior->GetRankedTargets().IsEmpty());
+    TestFalse(TEXT("Fresh death observation filters threats"), F.Behavior->GetThreats().Contains(Target));
+    State->LifeState = ECharacterLifeState::Alive;
+    F.SenseProfile->bScoreDead = false;
+    F.Evaluate();
+    TestTrue(TEXT("Recovery restores detection"), F.Senses->GetDetectedActors().Contains(Target));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAIIsTargetDeadTest, "FirstPerson.AI.IsTargetDead", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAIIsTargetDeadTest::RunTest(const FString& Parameters)
+{
+    AIFoundationTests::FFixture F;
+    UBehaviorTreeComponent* BT = NewObject<UBehaviorTreeComponent>(F.Controller);
+    UBTDecorator_IsTargetDead* Decorator = NewObject<UBTDecorator_IsTargetDead>();
+    AFirstPersonCharacter* Target = F.Spawn(100);
+    AActor* WithoutVitals = F.World->SpawnActor<AActor>();
+    UVitalsComponent* Vitals = Target->FindComponentByClass<UVitalsComponent>();
+    FCharacterVitalsState* State = FindFProperty<FStructProperty>(UVitalsComponent::StaticClass(), TEXT("VitalsState"))->ContainerPtrToValuePtr<FCharacterVitalsState>(Vitals);
+    TArray<FString> Values;
+
+    BT->RegisterComponent();
+    TestEqual(TEXT("Default includes incapacitated and dead"), Decorator->Check, ETargetLifeStateCheck::IsIncapacitatedOrDead);
+    TestFalse(TEXT("No current target fails"), Decorator->CalculateRawConditionValue(*BT, nullptr));
+    F.Controller->SetTarget(WithoutVitals);
+    TestFalse(TEXT("Target without vitals fails"), Decorator->CalculateRawConditionValue(*BT, nullptr));
+    F.Controller->SetTarget(Target);
+    TestFalse(TEXT("Living target fails"), Decorator->CalculateRawConditionValue(*BT, nullptr));
+    State->LifeState = ECharacterLifeState::Incapacitated;
+    TestTrue(TEXT("Default includes incapacitated target"), Decorator->CalculateRawConditionValue(*BT, nullptr));
+    State->LifeState = ECharacterLifeState::Dead;
+    TestTrue(TEXT("Dead current target passes"), Decorator->CalculateRawConditionValue(*BT, nullptr));
+    Decorator->DescribeRuntimeValues(*BT, nullptr, EBTDescriptionVerbosity::Detailed, Values);
+    TestTrue(TEXT("Runtime description reports death"), !Values.IsEmpty() && Values.Last().Contains(TEXT("Dead")));
+    TestTrue(TEXT("Checking death preserves current target"), F.Controller->GetTarget() == Target);
+
+    for (ETargetLifeStateCheck Check : { ETargetLifeStateCheck::IsAlive, ETargetLifeStateCheck::IsIncapacitated, ETargetLifeStateCheck::IsIncapacitatedOrDead, ETargetLifeStateCheck::IsDead })
+    {
+        Decorator->Check = Check;
+        F.Controller->SetTarget(nullptr);
+        TestFalse(TEXT("Every check fails without target"), Decorator->CalculateRawConditionValue(*BT, nullptr));
+        F.Controller->SetTarget(WithoutVitals);
+        TestFalse(TEXT("Every check requires vitals"), Decorator->CalculateRawConditionValue(*BT, nullptr));
+        F.Controller->SetTarget(Target);
+
+        for (ECharacterLifeState LifeState : { ECharacterLifeState::Alive, ECharacterLifeState::Incapacitated, ECharacterLifeState::Dead })
+        {
+            const bool bExpected = (Check == ETargetLifeStateCheck::IsAlive && LifeState == ECharacterLifeState::Alive) || (Check == ETargetLifeStateCheck::IsIncapacitated && LifeState == ECharacterLifeState::Incapacitated) || (Check == ETargetLifeStateCheck::IsIncapacitatedOrDead && LifeState != ECharacterLifeState::Alive) || (Check == ETargetLifeStateCheck::IsDead && LifeState == ECharacterLifeState::Dead);
+
+            State->LifeState = LifeState;
+            TestEqual(FString::Printf(TEXT("Check %d against life state %d"), static_cast<int32>(Check), static_cast<int32>(LifeState)), Decorator->CalculateRawConditionValue(*BT, nullptr), bExpected);
+        }
+
+        TestTrue(TEXT("Description shows selected check"), Decorator->GetStaticDescription().Contains(StaticEnum<ETargetLifeStateCheck>()->GetDisplayNameTextByValue(static_cast<int64>(Check)).ToString()));
+    }
+
+    F.Controller->SetTarget(WithoutVitals);
+    TestFalse(TEXT("Old dead target does not affect replacement"), Decorator->CalculateRawConditionValue(*BT, nullptr));
+    F.Controller->SetTarget(Target);
+    Target->Destroy();
+    TestFalse(TEXT("Destroyed target fails"), Decorator->CalculateRawConditionValue(*BT, nullptr));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAIHasTargetChecksTest, "FirstPerson.AI.HasTargetChecks", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAIHasTargetChecksTest::RunTest(const FString& Parameters)
+{
+    AIFoundationTests::FFixture F;
+    AFirstPersonCharacter* Actor = F.Spawn(100);
+    UBehaviorTreeComponent* BT = NewObject<UBehaviorTreeComponent>(F.Controller);
+    UBTDecorator_HasTarget* Decorator = NewObject<UBTDecorator_HasTarget>();
+    FBoolProperty* LegacyCheck = FindFProperty<FBoolProperty>(UBTDecorator_HasTarget::StaticClass(), TEXT("bCheckCurrentTarget"));
+    TArray<FString> Values;
+    const auto CheckModes = [&](bool bCurrent, bool bEvaluated)
+    {
+        Decorator->Check = ETargetCheckType::CurrentTarget;
+        TestEqual(TEXT("Current target mode"), Decorator->CalculateRawConditionValue(*BT, nullptr), bCurrent);
+        Decorator->Check = ETargetCheckType::CurrentOrEvaluated;
+        TestEqual(TEXT("Current or evaluated mode"), Decorator->CalculateRawConditionValue(*BT, nullptr), bCurrent || bEvaluated);
+        Decorator->Check = ETargetCheckType::AnyEvaluatedTarget;
+        TestEqual(TEXT("Any evaluated target mode"), Decorator->CalculateRawConditionValue(*BT, nullptr), bEvaluated);
+    };
+
+    BT->RegisterComponent();
+    TestEqual(TEXT("Default remains current target"), Decorator->Check, ETargetCheckType::CurrentTarget);
+    CheckModes(false, false);
+    F.Senses->EvaluateSenses(F.SenseProfile, 0.1f);
+    CheckModes(false, false);
+    F.Behavior->EvaluateTargets(F.TargetProfile, 0.1f);
+    CheckModes(false, true);
+    TestNull(TEXT("Checks never assign a target"), F.Controller->GetTarget());
+    F.Controller->SetTarget(Actor);
+    CheckModes(true, true);
+    Decorator->Check = ETargetCheckType::CurrentOrEvaluated;
+    Decorator->DescribeRuntimeValues(*BT, nullptr, EBTDescriptionVerbosity::Detailed, Values);
+    TestEqual(TEXT("Either mode describes both sources"), Values.Num(), 2);
+    TestTrue(TEXT("Description uses dropdown wording"), Decorator->GetStaticDescription().Contains(TEXT("Current or Evaluated")));
+    F.Behavior->SetRelationship(Actor, EActorRelationship::Friendly);
+    CheckModes(true, false);
+    F.Controller->SetTarget(nullptr);
+    CheckModes(false, false);
+    F.Behavior->SetRelationship(Actor, EActorRelationship::Enemy);
+    F.Evaluate();
+    CheckModes(false, true);
+
+    for (int32 Index = 0; Index < 40; ++Index)
+        F.World->Tick(LEVELTICK_TimeOnly, 0.1f);
+
+    CheckModes(false, false);
+    F.Evaluate();
+    F.Controller->SetTarget(Actor);
+    Actor->Destroy();
+    CheckModes(false, false);
+    Decorator->Check = static_cast<ETargetCheckType>(255);
+    TestFalse(TEXT("Invalid check fails closed"), Decorator->CalculateRawConditionValue(*BT, nullptr));
+    F.Controller->UnPossess();
+    F.Controller->SetTarget(nullptr);
+    CheckModes(false, false);
+    Decorator->Check = ETargetCheckType::CurrentTarget;
+    LegacyCheck->SetPropertyValue_InContainer(Decorator, false);
+    Decorator->PostLoad();
+    TestEqual(TEXT("Legacy unchecked migrates to evaluated"), Decorator->Check, ETargetCheckType::AnyEvaluatedTarget);
+    Decorator->Check = ETargetCheckType::CurrentTarget;
+    Decorator->PostLoad();
+    TestEqual(TEXT("Migration does not override later current choice"), Decorator->Check, ETargetCheckType::CurrentTarget);
+    Decorator->Check = ETargetCheckType::CurrentOrEvaluated;
+    Decorator->PostLoad();
+    TestEqual(TEXT("New either choice survives loading"), Decorator->Check, ETargetCheckType::CurrentOrEvaluated);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAIScoringTest, "FirstPerson.AI.ScoringAndSelection", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FAIScoringTest::RunTest(const FString& Parameters)
 {
@@ -139,6 +440,138 @@ bool FAIScoringTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAITargetRetentionTest, "FirstPerson.AI.CurrentTargetRetention", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAITargetRetentionTest::RunTest(const FString& Parameters)
+{
+    AIFoundationTests::FFixture F;
+    AFirstPersonCharacter* Target = F.Spawn(100);
+    AFirstPersonCharacter* Replacement = F.Spawn(5000);
+    UBehaviorTreeComponent* BT = NewObject<UBehaviorTreeComponent>(F.Controller);
+    UBTTask_SetTarget* Select = NewObject<UBTTask_SetTarget>();
+    UBTTask_ClearTarget* Clear = NewObject<UBTTask_ClearTarget>();
+    UBlackboardData* Data = NewObject<UBlackboardData>();
+    UBehaviorTree* Tree = NewObject<UBehaviorTree>();
+    UBlackboardComponent* Blackboard = nullptr;
+    FBlackboardEntry Entry;
+    const auto Advance = [&](float Seconds)
+    {
+        float Remaining = Seconds;
+
+        // World settings clamp large frame deltas; advance in exact, ordinary-sized steps.
+        while (Remaining > 0.0f)
+        {
+            const float Step = FMath::Min(Remaining, 0.125f);
+
+            F.World->Tick(LEVELTICK_TimeOnly, Step);
+            F.Behavior->TickComponent(Step, LEVELTICK_All, nullptr);
+            F.Controller->Tick(Step);
+            Remaining -= Step;
+        }
+    };
+
+    Entry.EntryName = TEXT("Target");
+    Entry.KeyType = NewObject<UBlackboardKeyType_Object>(Data);
+    Cast<UBlackboardKeyType_Object>(Entry.KeyType)->BaseClass = AActor::StaticClass();
+    Data->Keys.Add(Entry);
+
+    Entry.EntryName = TEXT("SavedTarget");
+    Data->Keys.Add(Entry);
+    Tree->BlackboardAsset = Data;
+
+    if (!TestTrue(TEXT("Retention Blackboard initialized"), F.Controller->UseBlackboard(Data, Blackboard)))
+        return false;
+
+    BT->RegisterComponent();
+    F.Behavior->TargetLostTimeout = 2.0f;
+    F.Behavior->EvaluationLifetime = 0.1f;
+    F.Evaluate();
+    F.Controller->SetTargetOutputKey(TEXT("Target"));
+    F.Controller->SetTarget(Target);
+    F.Controller->Tick(0.0f);
+    Advance(0.75f);
+    F.Senses->EvaluateSenses(F.SenseProfile, 0.75f);
+    F.Controller->Tick(0.75f);
+    TestTrue(TEXT("Expired scores leave selection pool"), F.Behavior->GetRankedTargets().IsEmpty());
+    TestEqual(TEXT("Fresh sensing retains target without fresh scores"), F.Controller->GetTarget(), static_cast<AActor*>(Target));
+    Select->Selection.Method = ESetTargetType::HighestScored;
+    Select->Selection.Subtype = ESetTargetSubtype::Target;
+    TestEqual(TEXT("No candidates fails selection"), Select->ExecuteTask(*BT, nullptr), EBTNodeResult::Failed);
+    TestEqual(TEXT("Failed selection retains current target"), F.Controller->GetTarget(), static_cast<AActor*>(Target));
+    TestEqual(TEXT("Failed selection retains output value"), Blackboard->GetValueAsObject(TEXT("Target")), static_cast<UObject*>(Target));
+    Target->SetActorLocation(FVector(5000, 0, 0));
+    F.Senses->EvaluateSenses(F.SenseProfile, 0.1f);
+    Advance(1.0f);
+    TestEqual(TEXT("Brief loss retains target"), F.Controller->GetTarget(), static_cast<AActor*>(Target));
+    F.Senses->RecordActorSensed(Target);
+    TestFalse(TEXT("Nonvisual stimulus does not fake vision"), F.Senses->GetActorEvaluation(Target).bCurrentlySeen);
+    Advance(1.5f);
+    TestEqual(TEXT("Any new stimulus resets timeout"), F.Controller->GetTarget(), static_cast<AActor*>(Target));
+    Advance(0.5f);
+    TestNull(TEXT("Continuous unsensed interval expires target at boundary"), F.Controller->GetTarget());
+    TestNull(TEXT("Timeout still clears bound output after failed selection"), Blackboard->GetValueAsObject(TEXT("Target")));
+
+    F.Controller->SetTarget(Target);
+    F.Controller->Tick(0.0f);
+    TestEqual(TEXT("Clear Target task succeeds"), Clear->ExecuteTask(*BT, nullptr), EBTNodeResult::Succeeded);
+    TestNull(TEXT("Explicit task clears immediately"), F.Controller->GetTarget());
+    TestEqual(TEXT("Unchecked clear preserves Blackboard"), Blackboard->GetValueAsObject(TEXT("Target")), static_cast<UObject*>(Target));
+    TestFalse(TEXT("Clear Blackboard defaults off"), Clear->bClearBlackboardKey);
+    F.Controller->SetTargetOutputKey(TEXT("Target"));
+    F.Controller->SetTarget(Target);
+    Clear->bClearBlackboardKey = true;
+    TestEqual(TEXT("Missing selected key fails without mutation"), Clear->ExecuteTask(*BT, nullptr), EBTNodeResult::Failed);
+    TestEqual(TEXT("Invalid key preserves Current Target"), F.Controller->GetTarget(), static_cast<AActor*>(Target));
+    TestEqual(TEXT("Invalid key preserves bound output"), Blackboard->GetValueAsObject(TEXT("Target")), static_cast<UObject*>(Target));
+    Clear->BlackboardKey.SelectedKeyName = TEXT("SavedTarget");
+    Clear->InitializeFromAsset(*Tree);
+    Blackboard->SetValueAsObject(TEXT("SavedTarget"), Replacement);
+    TestEqual(TEXT("Checked clear succeeds"), Clear->ExecuteTask(*BT, nullptr), EBTNodeResult::Succeeded);
+    TestNull(TEXT("Checked clear removes Current Target"), F.Controller->GetTarget());
+    TestNull(TEXT("Checked clear removes selected key"), Blackboard->GetValueAsObject(TEXT("SavedTarget")));
+    TestEqual(TEXT("Checked clear preserves different previously bound key"), Blackboard->GetValueAsObject(TEXT("Target")), static_cast<UObject*>(Target));
+    F.Controller->Tick(0.0f);
+    F.Controller->SetTargetOutputKey(TEXT("Target"));
+    F.Controller->SetTarget(Target);
+    F.Controller->Tick(0.0f);
+    Advance(1.5f);
+    F.Controller->SetTarget(Replacement);
+    F.Controller->Tick(0.0f);
+    Advance(1.0f);
+    TestEqual(TEXT("Replacement receives its own grace period"), F.Controller->GetTarget(), static_cast<AActor*>(Replacement));
+    Replacement->Destroy();
+    F.Controller->Tick(0.0f);
+    TestNull(TEXT("Destroyed target clears without waiting for timeout"), F.Controller->GetTarget());
+    TestNull(TEXT("Destroyed target clears output"), Blackboard->GetValueAsObject(TEXT("Target")));
+
+    F.Controller->SetTarget(Target);
+    F.Controller->Tick(0.0f);
+    F.Pawn->SetRole(ROLE_SimulatedProxy);
+    F.Controller->SetRole(ROLE_SimulatedProxy);
+    Advance(3.0f);
+    F.Senses->RecordActorSensed(Target);
+    TestEqual(TEXT("Client cannot clear target task"), Clear->ExecuteTask(*BT, nullptr), EBTNodeResult::Failed);
+    TestEqual(TEXT("Client retention does not mutate target"), F.Controller->GetTarget(), static_cast<AActor*>(Target));
+    F.Pawn->SetRole(ROLE_Authority);
+    F.Controller->SetRole(ROLE_Authority);
+    F.Controller->Tick(0.0f);
+    TestNull(TEXT("Client stimulus cannot refresh server timeout"), F.Controller->GetTarget());
+
+    F.Controller->SetTarget(Target);
+
+    for (int32 Index = 0; Index < 24; ++Index)
+    {
+        F.World->Tick(LEVELTICK_TimeOnly, 0.125f);
+        F.Behavior->TickComponent(0.125f, LEVELTICK_All, nullptr);
+        F.Behavior->EvaluateTargets(F.TargetProfile, 0.125f);
+        F.Behavior->EvaluateThreats(F.ThreatProfile, 0.125f);
+    }
+
+    TestEqual(TEXT("Evaluations never clear current target even after timeout"), F.Controller->GetTarget(), static_cast<AActor*>(Target));
+    F.Controller->Tick(0.0f);
+    TestNull(TEXT("Only controller retention expires the target"), F.Controller->GetTarget());
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAIKnowledgeTest, "FirstPerson.AI.KnowledgeExpiryAndAuthority", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FAIKnowledgeTest::RunTest(const FString& Parameters)
 {
@@ -156,7 +589,7 @@ bool FAIKnowledgeTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Scoring does not read live unobserved health"), F.Senses->GetActorEvaluation(Actor).ObservedHealthFraction, 1.0f);
     F.Evaluate();
     TestTrue(TEXT("Lost actor leaves active pool"), F.Behavior->GetRankedTargets().IsEmpty());
-    TestNull(TEXT("Lost current target cleared"), F.Controller->GetTarget());
+    TestEqual(TEXT("Sight loss retains current target during grace period"), F.Controller->GetTarget(), static_cast<AActor*>(Actor));
     Actor->SetActorLocation(FVector(100, 0, 0));
     F.Evaluate();
     TestNotNull(TEXT("Reacquisition works"), F.Behavior->GetPreferredTarget());
@@ -193,7 +626,7 @@ bool FAINeedsTest::RunTest(const FString& Parameters)
     F.Evaluate();
     TestNull(TEXT("No motivation, no preferred target"), F.Behavior->GetPreferredTarget());
     TestNotNull(TEXT("Raw score is independent of motivation"), F.Behavior->SelectTarget(ESetTargetType::HighestScored));
-    FindFProperty<FFloatProperty>(UVitalsComponent::StaticClass(), TEXT("StomachCapacity"))->SetPropertyValue_InContainer(Vitals, 0.0f);
+    FindFProperty<FFloatProperty>(UVitalsComponent::StaticClass(), TEXT("StomachFullness"))->SetPropertyValue_InContainer(Vitals, 0.0f);
     Vitals->SetNeedValue(EVitalType::Hunger, 60);
     // Use the calculated float boundary so this checks strict comparison, not rounding in the hunger formula.
     F.Behavior->NeedMotivations[0].ActivateWhen.Threshold = Vitals->GetHunger();
@@ -257,7 +690,7 @@ bool FAITaskTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Distance is not score"), Check->CalculateRawConditionValue(*BT, nullptr));
     F.Behavior->EvaluateTargets(nullptr, 0.1f);
     TestEqual(TEXT("Task clean failure without candidates"), Task->ExecuteTask(*BT, nullptr), EBTNodeResult::Failed);
-    TestNull(TEXT("Failure clears previous selection"), F.Controller->GetTarget());
+    TestEqual(TEXT("Selection failure preserves current target"), F.Controller->GetTarget(), static_cast<AActor*>(Target));
     TestFalse(TEXT("Missing evaluation fails"), Check->CalculateRawConditionValue(*BT, nullptr));
     return true;
 }
@@ -291,8 +724,8 @@ bool FAIBlackboardTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Blackboard receives candidate"), Blackboard->GetValueAsObject("Target"), static_cast<UObject*>(Candidate));
     Candidate->SetActorLocation(FVector(5000, 0, 0));
     F.Evaluate();
-    TestNull(TEXT("Knowledge loss clears controller"), F.Controller->GetTarget());
-    TestNull(TEXT("Knowledge loss clears bound Blackboard"), Blackboard->GetValueAsObject("Target"));
+    TestEqual(TEXT("Knowledge loss retains controller during grace period"), F.Controller->GetTarget(), static_cast<AActor*>(Candidate));
+    TestEqual(TEXT("Knowledge loss retains bound Blackboard"), Blackboard->GetValueAsObject("Target"), static_cast<UObject*>(Candidate));
     Task->Selection.Subtype = ESetTargetSubtype::Target;
     Task->Selection.Method = ESetTargetType::BlackboardKey;
     Blackboard->SetValueAsObject("Target", Candidate);
@@ -403,7 +836,7 @@ bool FAIObserverTest::RunTest(const FString& Parameters)
     Root->Children[0].Decorators = { Hunger, Hydration, Temperature };
     for (UBTDecorator* Decorator : Root->Children[0].Decorators)
         Decorator->InitializeFromAsset(*Tree);
-    FindFProperty<FFloatProperty>(UVitalsComponent::StaticClass(), TEXT("StomachCapacity"))->SetPropertyValue_InContainer(F.Pawn->GetVitalsComponent(), 0.0f);
+    FindFProperty<FFloatProperty>(UVitalsComponent::StaticClass(), TEXT("StomachFullness"))->SetPropertyValue_InContainer(F.Pawn->GetVitalsComponent(), 0.0f);
     F.Pawn->GetVitalsComponent()->SetNeedValue(EVitalType::Hunger, 80);
     TestTrue(TEXT("Tree starts"), F.Controller->RunBehaviorTree(Tree));
     BT = Cast<UBehaviorTreeComponent>(F.Controller->GetBrainComponent());
@@ -451,7 +884,7 @@ bool FAISelectionModesTest::RunTest(const FString& Parameters)
 
     BT->RegisterComponent();
     F.Evaluate();
-    HasTarget->bCheckCurrentTarget = false;
+    HasTarget->Check = ETargetCheckType::AnyEvaluatedTarget;
     Check->bCheckCurrentTarget = true;
     Check->Value = EEvaluationValue::DistanceCm;
     Check->Condition.Comparison = EAIComparison::BetweenInclusive;
@@ -475,8 +908,7 @@ bool FAISelectionModesTest::RunTest(const FString& Parameters)
             Task->Selection.Subtype = Subtype;
             TestEqual(TEXT("Task routes all subtype methods"), Task->ExecuteTask(*BT, nullptr), EBTNodeResult::Succeeded);
             TestTrue(TEXT("Current evaluation follows chosen actor"), Check->CalculateRawConditionValue(*BT, nullptr));
-            HasTarget->Selection = Task->Selection;
-            TestTrue(TEXT("Availability uses same candidate settings"), HasTarget->CalculateRawConditionValue(*BT, nullptr));
+            TestTrue(TEXT("Evaluated-target availability is independent of selection settings"), HasTarget->CalculateRawConditionValue(*BT, nullptr));
         }
     }
 
@@ -608,8 +1040,7 @@ bool FAISelectionExclusionTest::RunTest(const FString& Parameters)
     Task->Selection.Method = ESetTargetType::HighestScored;
     Task->Selection.Subtype = ESetTargetSubtype::Target;
     Task->Selection.bExcludeCurrentTarget = true;
-    HasTarget->bCheckCurrentTarget = false;
-    HasTarget->Selection = Task->Selection;
+    HasTarget->Check = ETargetCheckType::AnyEvaluatedTarget;
     TestEqual(TEXT("Exclusion happens before Top 1 truncation"), F.Behavior->SelectFromPool(Task->Selection), static_cast<AActor*>(Far));
     TestTrue(TEXT("Availability sees replacement"), HasTarget->CalculateRawConditionValue(*BT, nullptr));
     Task->DescribeRuntimeValues(*BT, nullptr, EBTDescriptionVerbosity::Detailed, DebugValues);
@@ -617,9 +1048,9 @@ bool FAISelectionExclusionTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Task selects replacement"), Task->ExecuteTask(*BT, nullptr), EBTNodeResult::Succeeded);
     TestEqual(TEXT("New target is replacement"), F.Controller->GetTarget(), static_cast<AActor*>(Far));
     Near->Destroy();
-    TestFalse(TEXT("Only excluded actor remains"), HasTarget->CalculateRawConditionValue(*BT, nullptr));
+    TestTrue(TEXT("Evaluated check includes the current target regardless of task exclusions"), HasTarget->CalculateRawConditionValue(*BT, nullptr));
     TestEqual(TEXT("No replacement fails cleanly"), Task->ExecuteTask(*BT, nullptr), EBTNodeResult::Failed);
-    TestNull(TEXT("Failure clears current target"), F.Controller->GetTarget());
+    TestEqual(TEXT("No replacement retains current target"), F.Controller->GetTarget(), static_cast<AActor*>(Far));
     Task->Selection.bExcludeCurrentTarget = false;
     Task->Selection.SelectionMode = ETargetSelectionMode::WeightedRandom;
     TestEqual(TEXT("Single weighted candidate succeeds"), Task->ExecuteTask(*BT, nullptr), EBTNodeResult::Succeeded);
@@ -654,7 +1085,7 @@ bool FAINutritionConditionsTest::RunTest(const FString& Parameters)
     Check->Condition.Threshold = 20;
     Check->Condition.UpperThreshold = 20;
     TestTrue(TEXT("Energy percentage inclusive boundary"), Check->CalculateRawConditionValue(*BT, nullptr));
-    FindFProperty<FFloatProperty>(UVitalsComponent::StaticClass(), TEXT("StomachCapacity"))->SetPropertyValue_InContainer(Vitals, 1000);
+    FindFProperty<FFloatProperty>(UVitalsComponent::StaticClass(), TEXT("StomachFullness"))->SetPropertyValue_InContainer(Vitals, 1000);
     Check->Vital = EVitalType::StomachVolume;
     Check->Condition.Threshold = 50;
     Check->Condition.UpperThreshold = 50;
@@ -854,7 +1285,7 @@ bool FAIDamageHistoryTest::RunTest(const FString& Parameters)
     F.Controller->SetTarget(Attacker);
     Attacker->SetActorLocation(FVector(5000, 0, 0));
     F.Evaluate();
-    TestNull(TEXT("Lost target still cleared"), F.Controller->GetTarget());
+    TestEqual(TEXT("Sight loss retains current target with damage history"), F.Controller->GetTarget(), static_cast<AActor*>(Attacker));
 
     for (int32 Index = 0; Index < 40; ++Index)
     {
@@ -1139,7 +1570,7 @@ bool FAIAttackDamageTest::RunTest(const FString& Parameters)
     Second->GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_GameTraceChannel3, ECR_Overlap);
     First->GetMesh()->SetCollisionResponseToChannel(ECC_GameTraceChannel3, ECR_Overlap);
     Second->GetMesh()->SetCollisionResponseToChannel(ECC_GameTraceChannel3, ECR_Overlap);
-    Asset->DamageAmount = 7;
+    Asset->Damage = 7;
     Volume.Duration = 1;
     Asset->HitVolumes.Add(Volume);
     Asset->HitVolumes.Add(Volume);
@@ -1161,16 +1592,59 @@ bool FAIAttackDamageTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Invulnerable actor skipped"), First->GetVitalsComponent()->GetHealth(), InitialFirst - 14);
     Combat->Tick(1.0f);
     First->SetCanBeDamaged(true);
-    Asset->DamageAmount = 0;
+    Asset->Damage = 0;
     Combat->InitiateAttack(Asset, F.Pawn);
     Combat->Tick(0.1f);
     TestEqual(TEXT("Zero damage does not apply damage"), First->GetVitalsComponent()->GetHealth(), InitialFirst - 14);
     Combat->Tick(1.0f);
-    Asset->DamageAmount = 7;
+    Asset->Damage = 7;
     F.Pawn->SetRole(ROLE_SimulatedProxy);
     Combat->InitiateAttack(Asset, F.Pawn);
     Combat->Tick(0.1f);
     TestEqual(TEXT("Non-authority attacker cannot deal damage"), First->GetVitalsComponent()->GetHealth(), InitialFirst - 14);
+
+    F.Pawn->SetRole(ROLE_Authority);
+    Combat->Tick(1.0f);
+    Asset->bRandomizeDamage = true;
+    Asset->Damage = 99.0f;
+
+    const TArray<FVector2D> DamageRanges = { FVector2D(5.0, 9.0), FVector2D(7.0, 7.0), FVector2D(9.0, 5.0), FVector2D(-5.0, 4.0), FVector2D(-5.0, -1.0), FVector2D(5.2, 8.6), FVector2D(6.5, 6.5), FVector2D(std::numeric_limits<double>::quiet_NaN(), 9.0), FVector2D(5.0, std::numeric_limits<double>::infinity()) };
+    const TArray<FVector2D> ExpectedRanges = { FVector2D(5.0, 9.0), FVector2D(7.0, 7.0), FVector2D(9.0, 9.0), FVector2D(0.0, 4.0), FVector2D(0.0, 0.0), FVector2D(5.0, 9.0), FVector2D(7.0, 7.0), FVector2D(0.0, 0.0), FVector2D(0.0, 0.0) };
+
+    for (int32 Index = 0; Index < DamageRanges.Num(); ++Index)
+    {
+        float FirstDamage = 0.0f;
+        float SecondDamage = 0.0f;
+
+        First->GetVitalsComponent()->SetHealth(100.0f);
+        Second->GetVitalsComponent()->SetHealth(100.0f);
+        Asset->DamageRange = DamageRanges[Index];
+        Combat->InitiateAttack(Asset, F.Pawn);
+        Combat->Tick(0.1f);
+        FirstDamage = 100.0f - First->GetVitalsComponent()->GetHealth();
+        SecondDamage = 100.0f - Second->GetVitalsComponent()->GetHealth();
+        TestEqual(TEXT("First victim receives whole-number damage"), FirstDamage, FMath::RoundToFloat(FirstDamage));
+        TestEqual(TEXT("Second victim receives whole-number damage"), SecondDamage, FMath::RoundToFloat(SecondDamage));
+        TestTrue(TEXT("First victim damage uses sanitized range"), FirstDamage >= ExpectedRanges[Index].X && FirstDamage <= ExpectedRanges[Index].Y);
+        TestTrue(TEXT("Second victim damage uses sanitized range"), SecondDamage >= ExpectedRanges[Index].X && SecondDamage <= ExpectedRanges[Index].Y);
+        Combat->Tick(0.1f);
+        TestEqual(TEXT("Repeated overlaps cannot reroll first victim"), First->GetVitalsComponent()->GetHealth(), 100.0f - FirstDamage);
+        TestEqual(TEXT("Repeated overlaps cannot reroll second victim"), Second->GetVitalsComponent()->GetHealth(), 100.0f - SecondDamage);
+        Combat->Tick(1.0f);
+    }
+
+    Asset->DamageRange = FVector2D(5.0, 9.0);
+    F.Pawn->SetRole(ROLE_SimulatedProxy);
+    Combat->InitiateAttack(Asset, F.Pawn);
+    Combat->Tick(0.1f);
+    TestEqual(TEXT("Random damage also requires authority"), First->GetVitalsComponent()->GetHealth(), 100.0f);
+    F.Pawn->SetRole(ROLE_Authority);
+    Asset->bRandomizeDamage = false;
+    Asset->Damage = 3.5f;
+    Asset->DamageRange = FVector2D(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity());
+    Combat->InitiateAttack(Asset, F.Pawn);
+    Combat->Tick(0.1f);
+    TestEqual(TEXT("Fixed mode preserves fractional damage and ignores hidden range"), First->GetVitalsComponent()->GetHealth(), 96.5f);
     return true;
 }
 #endif
@@ -1197,7 +1671,7 @@ bool FAICanAttackTest::RunTest(const FString& Parameters)
     BT->RegisterComponent();
     Check->AttackAsset = First;
     First->Cooldown = 1;
-    TestEqual(TEXT("Entry-only abort mode"), Check->GetFlowAbortMode(), EBTFlowAbortMode::None);
+    TestEqual(TEXT("Default lower priority abort mode"), Check->GetFlowAbortMode(), EBTFlowAbortMode::LowerPriority);
     TestTrue(TEXT("Unused attack ready without target"), Check->CalculateRawConditionValue(*BT, nullptr));
     Check->bCheckAttackUsedRecently = true;
     Check->RecencyThreshold = 1;
@@ -1417,6 +1891,80 @@ bool FAIAttackTaskCompletionTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAICanAttackAbortsTest, "FirstPerson.AI.CanAttackAborts", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAICanAttackAbortsTest::RunTest(const FString& Parameters)
+{
+    AIFoundationTests::FFixture F;
+    UBehaviorTree* Tree = NewObject<UBehaviorTree>();
+    UBTComposite_Selector* Root = NewObject<UBTComposite_Selector>(Tree);
+    UBTTask_Attack* Task = NewObject<UBTTask_Attack>(Tree, TEXT("ObservedAttack"));
+    UBTTask_Wait* Wait = NewObject<UBTTask_Wait>(Tree, TEXT("WaitingForAttack"));
+    UBTDecorator_CanAttack* Check = NewObject<UBTDecorator_CanAttack>(Tree);
+    UAttackAsset* Asset = NewObject<UAttackAsset>();
+    UCombatSubsystem* Combat = F.World->GetSubsystem<UCombatSubsystem>();
+    FByteProperty* AbortMode = FindFProperty<FByteProperty>(UBTDecorator::StaticClass(), TEXT("FlowAbortMode"));
+    AFirstPersonCharacter* Target = F.Spawn(100);
+    FAttackHitVolume Volume;
+
+    Tree->BlackboardAsset = NewObject<UBlackboardData>(Tree);
+    Tree->RootNode = Root;
+    Root->Children.AddDefaulted(2);
+    Root->Children[0].ChildTask = Task;
+    Root->Children[0].Decorators.Add(Check);
+    Root->Children[1].ChildTask = Wait;
+    Task->Attack = Asset;
+    Wait->WaitTime = 1000;
+    Check->bCheckIsWithinRange = true;
+    Asset->Range = FVector2D(0, 200);
+    Asset->Cooldown = 1;
+    Volume.Duration = 100;
+    Asset->HitVolumes.Add(Volume);
+    F.Controller->SetTarget(Target);
+    Check->InitializeNode(Root, 1, 0, 1);
+    Check->InitializeParentLink(0);
+
+    for (EBTFlowAbortMode::Type Mode : { EBTFlowAbortMode::None, EBTFlowAbortMode::Self, EBTFlowAbortMode::LowerPriority, EBTFlowAbortMode::Both })
+    {
+        AbortMode->SetPropertyValue_InContainer(Check, Mode);
+        Check->PostLoad();
+        TestEqual(TEXT("Loading preserves None and migrates self-aborting modes"), Check->GetFlowAbortMode(), Mode == EBTFlowAbortMode::None ? EBTFlowAbortMode::None : EBTFlowAbortMode::LowerPriority);
+        TestTrue(TEXT("Resulting mode is valid under selector"), Check->IsFlowAbortModeValid());
+    }
+
+    // Lower Priority observes readiness while waiting without cancelling a committed attack.
+    Combat->CancelAttack(Combat->StartAttack(Asset, F.Pawn));
+    TestTrue(TEXT("Observed attack tree starts"), F.Controller->RunBehaviorTree(Tree));
+    UBehaviorTreeComponent* BT = Cast<UBehaviorTreeComponent>(F.Controller->GetBrainComponent());
+
+    if (!TestNotNull(TEXT("Observed attack tree component"), BT))
+        return false;
+
+    for (int32 Index = 0; Index < 4; ++Index)
+        BT->TickComponent(0.1f, LEVELTICK_All, nullptr);
+
+    TestTrue(TEXT("Cooldown selects lower priority wait"), BT->GetActiveNode() && BT->GetActiveNode()->GetFName() == TEXT("WaitingForAttack"));
+
+    for (int32 Index = 0; Index < 16; ++Index)
+    {
+        F.World->Tick(LEVELTICK_TimeOnly, 0.1f);
+        BT->TickComponent(0.1f, LEVELTICK_All, nullptr);
+    }
+
+    TestTrue(TEXT("Cooldown expiry interrupts wait and own cooldown does not cancel attack"), BT->GetActiveNode() && BT->GetActiveNode()->GetFName() == TEXT("ObservedAttack"));
+    Target->SetActorLocation(FVector(1000, 0, 0));
+
+    for (int32 Index = 0; Index < 5; ++Index)
+        BT->TickComponent(0.1f, LEVELTICK_All, nullptr);
+
+    TestTrue(TEXT("Leaving range does not abort the committed attack"), BT->GetActiveNode() && BT->GetActiveNode()->GetFName() == TEXT("ObservedAttack"));
+    const TArray<FActiveAttack>* Active = FindFProperty<FArrayProperty>(UCombatSubsystem::StaticClass(), TEXT("Attacks"))->ContainerPtrToValuePtr<TArray<FActiveAttack>>(Combat);
+
+    TestEqual(TEXT("Combat execution remains active"), Active->Num(), 1);
+    BT->StopTree(EBTStopMode::Forced);
+    TestEqual(TEXT("Explicit tree stop still cancels execution"), Active->Num(), 0);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAISensesVisionTest, "FirstPerson.AI.SensesVision", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FAISensesVisionTest::RunTest(const FString& Parameters)
 {
@@ -1574,7 +2122,7 @@ bool FAICanAttackSpatialTest::RunTest(const FString& Parameters)
     F.Controller->SetTarget(nullptr);
     TestTrue(TEXT("Blackboard target independent of controller"), Check->CalculateRawConditionValue(*BT, nullptr));
     TestEqual(TEXT("Queries do not populate observation memory"), F.Senses->GetSensesDebugEvaluations().Num(), 0);
-    TestEqual(TEXT("Still entry-only"), Check->GetFlowAbortMode(), EBTFlowAbortMode::None);
+    TestEqual(TEXT("Spatial checks default to lower priority abort"), Check->GetFlowAbortMode(), EBTFlowAbortMode::LowerPriority);
     return true;
 }
 #endif

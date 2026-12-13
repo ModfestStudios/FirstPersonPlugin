@@ -1,4 +1,5 @@
 #include "AI/Tasks/BTTask_SetTarget.h"
+#include "AI/BehaviorTreeDescription.h"
 #include "AI/FirstPersonAIController.h"
 #include "Components/BehaviorComponent.h"
 #include "BehaviorTree/BlackboardComponent.h"
@@ -66,25 +67,21 @@ EBTNodeResult::Type UBTTask_SetTarget::ExecuteTask(UBehaviorTreeComponent& Owner
     if (!Controller || !Controller->HasAuthority())
         return EBTNodeResult::Failed;
 
-    // Stop any previous output binding without modifying its key, especially a new input key.
-    Controller->SetTargetOutputKey(NAME_None);
-
     /*validation check when using Blackboard key*/
     if (bUsesKey && (!Blackboard || BlackboardKey.GetSelectedKeyID() == FBlackboard::InvalidKey))
     {
-        Controller->SetTarget(nullptr);
         return EBTNodeResult::Failed;
     }
 
     NewTarget = bReadFromKey ? Cast<AActor>(Blackboard->GetValueAsObject(BlackboardKey.SelectedKeyName)) : Behavior ? Behavior->SelectFromPool(Selection) : nullptr;
     
     if (!IsValid(NewTarget) || NewTarget == Controller->GetPawn())
-        NewTarget = nullptr;
+        return EBTNodeResult::Failed;
 
     Controller->SetTargetOutputKey(bCopyToKey ? BlackboardKey.SelectedKeyName : NAME_None);
     Controller->SetTarget(NewTarget);
 
-    return NewTarget ? EBTNodeResult::Succeeded : EBTNodeResult::Failed;
+    return EBTNodeResult::Succeeded;
 }
 
 FString UBTTask_SetTarget::GetStaticDescription() const
@@ -92,9 +89,9 @@ FString UBTTask_SetTarget::GetStaticDescription() const
     const FString Description = Selection.Describe();
     const bool bReadFromKey = Selection.Method == ESetTargetType::BlackboardKey;
     const bool bCopyToKey = !bReadFromKey && bCopyTargetToBlackboardKey;
-    const TCHAR* Direction = bReadFromKey ? TEXT(" | Blackboard -> Target: ") : bCopyToKey ? TEXT(" | Target -> Blackboard: ") : TEXT("");
+    const TCHAR* Direction = bReadFromKey ? TEXT("\nBlackboard -> Target:\n") : bCopyToKey ? TEXT("\nTarget -> Blackboard:\n") : TEXT("");
 
-    return FString::Printf(TEXT("Set Target: %s%s%s"), *Description, Direction, bReadFromKey || bCopyToKey ? *BlackboardKey.SelectedKeyName.ToString() : TEXT(""));
+    return BTDescription::Wrap(FString::Printf(TEXT("%s%s%s"), *Description, Direction, bReadFromKey || bCopyToKey ? *BlackboardKey.SelectedKeyName.ToString() : TEXT("")));
 }
 
 void UBTTask_SetTarget::DescribeRuntimeValues(const UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTDescriptionVerbosity::Type Verbosity, TArray<FString>& Values) const
@@ -103,8 +100,8 @@ void UBTTask_SetTarget::DescribeRuntimeValues(const UBehaviorTreeComponent& Owne
     const UBehaviorComponent* Behavior = Controller ? Controller->GetPawnBehaviorComponent() : nullptr;
     const TArray<FTargetSelectionCandidate> Pool = Behavior ? Behavior->GetSelectionPool(Selection) : TArray<FTargetSelectionCandidate>();
 
-    Values.Add(TEXT("Next selection pool (no draw):"));
+    Values.Add(BTDescription::Wrap(TEXT("Candidates (preview):")));
 
     for (const FTargetSelectionCandidate& Candidate : Pool)
-        Values.Add(FString::Printf(TEXT("%s: %.2f%%"), *GetNameSafe(Candidate.Actor), Candidate.ChancePercent));
+        Values.Add(BTDescription::Wrap(FString::Printf(TEXT("%s\nChance: %.2f%%"), *GetNameSafe(Candidate.Actor), Candidate.ChancePercent)));
 }

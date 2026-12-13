@@ -14,6 +14,19 @@
 UENUM(BlueprintType)
 enum class EEnergyCondition : uint8 { Critical, Low, Medium, High };
 
+UENUM(BlueprintType)
+enum class ESetVitalType : uint8
+{
+    Health,
+    StomachFullness UMETA(DisplayName = "Stomach Fullness"),
+    Energy,
+    Hydration,
+    Stamina,
+    ReserveStamina UMETA(DisplayName = "Reserve Stamina"),
+    Temperature,
+    Fatigue
+};
+
 // Remaining stomach contents; nutrients are absorbed in proportion to the volume digested.
 USTRUCT(BlueprintType)
 struct FIRSTPERSONMODULE_API FStomachContent
@@ -107,14 +120,25 @@ protected:
     float Fatigue = 0;
 
 
-
     /*********************/
     /******DIGESTION*****/
     /*********************/
 protected:
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Digestion")
+        bool bRandomizeStomachFullness = false;
+         /*min-max stomach fullness to randomize between when using bRandomizeStomachFullness */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Digestion", meta = (ClampMin = "0", EditCondition = "bRandomizeStomachFullness", EditConditionHides))
+        FVector2D StomachFullnessRange = FVector2D(0.0f, 1500.0f);
+
     /*current stomach fill*/
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Replicated, Category = "Vitals|Digestion", meta = (ClampMin = "1"))
-        float StomachCapacity = 1400.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Vitals|Digestion", meta = (ClampMin = "0", EditCondition = "!bRandomizeStomachFullness"))
+        float StomachFullness = 1400.0f;
+
+    /* starting stomach fullness used when spawning in (just so the stomach isn't empty on spawn); digestion removes it without absorbing nutrients.*/
+    UPROPERTY()
+        float InitialStomachFullness = 0.0f;
+  
+
     /*max volume of content that exist in the stomach*/
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Replicated, Category = "Vitals|Digestion", meta = (ClampMin = "1"))
         float MaxStomachCapacity = 2000.0f;
@@ -144,8 +168,13 @@ public:
     /****ENERGY****/
     /**************/
 protected:
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Energy")
+        bool bRandomizeEnergy = false;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals|Energy", meta = (EditCondition = "bRandomizeEnergy", EditConditionHides))
+        FVector2D EnergyRange = FVector2D(2500.0f,3500.0f);
+
     /*character's current energy level*/
-    UPROPERTY(Replicated, SaveGame, EditAnywhere, BlueprintReadOnly, Category = "Vitals|Energy", meta = (ClampMin = "0"))
+    UPROPERTY(Replicated, SaveGame, EditAnywhere, BlueprintReadOnly, Category = "Vitals|Energy", meta = (ClampMin = "0", EditCondition = "!bRandomizeEnergy", EditConditionHides))
         float Energy = 3500.0f;
 public:
     /*max amount of energy the body can store at a given time*/
@@ -376,7 +405,7 @@ public:
 protected:
     friend class AFirstPersonCharacter;
     bool CompleteRevival(float RestoredHealth);
-    bool CanMutateVitals() const;
+    bool HasAuthority() const;
     UFUNCTION()
     void OnRep_VitalsState(FCharacterVitalsState PreviousState);
     void NotifyVitalsChanged(const FCharacterVitalsState& PreviousState);
@@ -389,8 +418,14 @@ public:
     UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Vitals|Needs")
     bool SetNeedValue(EVitalType Vital, float Value);
 
+    // Raw units. Fullness preserves real food; stamina cannot exceed its reserve.
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Vitals")
+    bool SetVitalValue(ESetVitalType Vital, float Value);
+
     UFUNCTION(BlueprintGetter, Category = "Vitals|Needs")
     float GetHunger() const;
+    UFUNCTION(BlueprintPure, Category = "Vitals|Needs")
+    float GetHungerNormalized() const;
 
     //===============================
     //===========DIGESTION===========
@@ -402,8 +437,12 @@ protected:
     UFUNCTION()
         virtual float GetDigestionRate();
 public:
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Vitals|Digestion")
+        bool AddStomachContent(const FStomachContent& Content);
     UFUNCTION(BlueprintPure, Category = "Vitals|Digestion")
-        float GetStomachCapacity() const;
+        float GetStomachFullness() const;
+    UFUNCTION(BlueprintPure, Category = "Vitals|Digestion", meta = (ToolTip = "Stomach fullness from 0 (empty) to 1 (at or above StomachFullThreshold). Uses a minimum reference volume of 1."))
+        float GetStomachFullnessNormalized() const;
     UFUNCTION(BlueprintPure, Category = "Vitals|Digestion", meta = (ToolTip = "Stomach fill relative to StomachFullThreshold, clamped to 0-1. At or above full returns 1."))
         float GetStomachCapacityNormalized() const;
     UFUNCTION(BlueprintPure, Category = "Vitals|Digestion")
@@ -424,6 +463,8 @@ public:
         float GetEnergyReservePercent() const;
     UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Vitals|Energy")
         bool SetEnergyReserve(float Value);
+    UFUNCTION(BlueprintPure, Category = "Vitals|Energy", meta = (ToolTip = "Missing energy relative to MaxEnergy, from 0 (full energy) to 1 (no energy). Uses a minimum reference energy of 1."))
+        float GetEnergyDeficitNormalized() const;
     UFUNCTION(BlueprintPure, Category = "Vitals|Energy", meta = (ToolTip = "Energy relative to HighEnergy, clamped to 0-1. High energy and above return 1. Invalid values or nonpositive HighEnergy return 0."))
         float GetEnergyNormalized() const;
     UFUNCTION(BlueprintPure, Category = "Vitals|Energy", meta = (ToolTip = "Energy as a percentage of HighEnergy: HighEnergy is 100%, and stored reserves can exceed 100%. Invalid values or nonpositive HighEnergy return 0."))

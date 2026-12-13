@@ -14,6 +14,11 @@ class FIRSTPERSONMODULE_API USensesEvaluationProfile : public UDataAsset
 {
 	GENERATED_BODY()
 public:
+    // Life-state filters
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life State")
+    bool bScoreIncapacitated = false;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Life State")
+    bool bScoreDead = false;
 
 
 	UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Vision")

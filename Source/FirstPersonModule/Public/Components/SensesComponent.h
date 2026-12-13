@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Components/VitalsComponent.h"
 #include "AI/Services/BTService_EvaluateSenses.h"
 #include "SensesComponent.generated.h"
 
@@ -30,6 +31,8 @@ public:
     bool bHasObservedVitals = false;
     UPROPERTY(BlueprintReadOnly, Category="Observation")
     bool bObservedAlive = true;
+    UPROPERTY(BlueprintReadOnly, Category="Observation")
+    ECharacterLifeState ObservedLifeState = ECharacterLifeState::Alive;
     UPROPERTY(BlueprintReadOnly, Category="Observation")
     float ObservedHealthFraction = 1;
 	UPROPERTY(BlueprintReadOnly, Category = "Vision")
@@ -96,6 +99,8 @@ protected:
 	/*list of all actors we have sensed recently*/
 	UPROPERTY()
 		TMap<TWeakObjectPtr<AActor>,FSensesEvaluation> SensedActors;
+	// Shared stimulus history; independent of visual detection and scoring freshness.
+	TMap<TWeakObjectPtr<AActor>, double> LastSensedTimes;
 public:
 	// Eye origin; missing sockets fall back to the owner's root transform.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Senses|Vision")
@@ -132,6 +137,11 @@ protected:
 public:
 	UFUNCTION(BlueprintCallable, Category = "Senses")
 		int32 GetNumOfActorsSensing();
+	// Any implemented sense can refresh retention without creating a visual observation.
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Senses")
+		void RecordActorSensed(AActor* Actor);
+	UFUNCTION(BlueprintPure, Category = "Senses")
+		double GetLastSensedTime(AActor* Actor) const;
 
 
 public:

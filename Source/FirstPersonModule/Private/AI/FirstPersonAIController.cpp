@@ -9,6 +9,7 @@
 
 /*components*/
 #include "Components/BehaviorComponent.h"
+#include "Components/SensesComponent.h"
 
 /*engine*/
 #include "Engine/World.h"
@@ -31,6 +32,14 @@ void AFirstPersonAIController::BeginPlay()
 	{
 		GetWorld()->GetSubsystem<UAIBehaviorSubsystem>()->RegisterAIController(this);
 	}
+}
+
+void AFirstPersonAIController::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (HasAuthority())
+		UpdateCurrentTargetRetention();
 }
 
 void AFirstPersonAIController::Attack(UAttackAsset* Attack)
@@ -62,8 +71,12 @@ void AFirstPersonAIController::SetTarget(AActor* NewTarget)
 		return;
 
 	/*mark our last known target*/
-	if(CurrentTarget != nullptr)
+	if (CurrentTarget != nullptr)
 		PreviousTarget = CurrentTarget;
+
+	// Re-selecting the same actor does not fake a new sensory stimulus.
+	if (NewTarget != CurrentTarget)
+		LastCurrentTargetSensedTime = NewTarget && GetWorld() ? GetWorld()->GetTimeSeconds() : -1.0;
 
 	/*set target to new one*/
 	CurrentTarget = NewTarget;
@@ -81,6 +94,30 @@ void AFirstPersonAIController::SetTargetOutputKey(FName Key)
 AActor* AFirstPersonAIController::GetTarget() const
 {
 	return CurrentTarget;
+}
+
+void AFirstPersonAIController::UpdateCurrentTargetRetention()
+{
+	const USensesComponent* Senses = GetPawnSensesComponent();
+	const UBehaviorComponent* Behavior = GetPawnBehaviorComponent();
+	const double Now = GetWorld()->GetTimeSeconds();
+	const double LastSensedTime = Senses ? Senses->GetLastSensedTime(CurrentTarget) : -1.0;
+	const double Timeout = Behavior && FMath::IsFinite(Behavior->TargetLostTimeout) ? FMath::Max(0.0f, Behavior->TargetLostTimeout) : 5.0;
+
+	if (!IsValid(CurrentTarget))
+	{
+		if (CurrentTarget)
+			SetTarget(nullptr);
+
+		return;
+	}
+
+	if (FMath::IsFinite(LastSensedTime) && LastSensedTime >= 0.0 && LastSensedTime <= Now)
+		LastCurrentTargetSensedTime = FMath::Max(LastCurrentTargetSensedTime, LastSensedTime);
+
+	// Cached visibility and expired scores cannot extend or shorten this timer.
+	if (Now > LastCurrentTargetSensedTime && Now - LastCurrentTargetSensedTime >= Timeout)
+		SetTarget(nullptr);
 }
 
 AActor* AFirstPersonAIController::GetClosestThreat()

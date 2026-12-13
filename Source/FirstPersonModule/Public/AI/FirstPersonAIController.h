@@ -25,6 +25,8 @@ private:
 		AActor* PreviousTarget;
     UPROPERTY(Transient)
     FName TargetOutputKey = NAME_None;
+    // Controller-owned retention is independent of evaluation services.
+    double LastCurrentTargetSensedTime = -1.0;
 	
 
 
@@ -35,6 +37,7 @@ public:
 	AFirstPersonAIController(const FObjectInitializer& ObjectInitializer);
 
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
 
 	//============================
@@ -53,10 +56,12 @@ public:
 		virtual bool HasTarget();
 	UFUNCTION(BlueprintCallable, Category = "Targets")
 		virtual void SetTarget(AActor* NewTarget);
-    // Optional checked-output binding maintained when a selected candidate expires. Rebinding does not alter old keys.
+    // Optional output binding follows target replacement, explicit clearing and retention timeout.
     void SetTargetOutputKey(FName Key);
 	UFUNCTION(BlueprintCallable, Category = "Targets")
 		virtual AActor* GetTarget() const;
+private:
+    void UpdateCurrentTargetRetention();
 
 	//=========================
 	//=========THREATS=========

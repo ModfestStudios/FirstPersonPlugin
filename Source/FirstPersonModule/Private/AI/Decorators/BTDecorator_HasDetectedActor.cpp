@@ -2,6 +2,7 @@
 
 
 #include "AI/Decorators/BTDecorator_HasDetectedActor.h"
+#include "AI/BehaviorTreeDescription.h"
 #include "AI/FirstPersonAIController.h"
 #include "Characters/FirstPersonCharacter.h"
 #include "Components/SensesComponent.h"
@@ -41,20 +42,20 @@ bool UBTDecorator_HasDetectedActor::CalculateRawConditionValue(UBehaviorTreeComp
 
 FString UBTDecorator_HasDetectedActor::GetStaticDescription() const
 {
-	if(DetectionCriteria == EActorDetectionCriteria::Any)
-		return "Has Detected Any Actor";
+	if (DetectionCriteria == EActorDetectionCriteria::Any)
+		return IsInversed() ? TEXT("NOT Detected > 0") : TEXT("Detected > 0");
 
-	if(DetectionCriteria == EActorDetectionCriteria::EqualTo)
-		return "Detected " + FString::FromInt(NumberOfActors) + " Actor(s)";
+	if (DetectionCriteria == EActorDetectionCriteria::EqualTo)
+		return FString::Printf(TEXT("%sDetected = %d"), IsInversed() ? TEXT("NOT ") : TEXT(""), NumberOfActors);
 
-	if(DetectionCriteria == EActorDetectionCriteria::LessThan)
-		return "Has Detected Less Than " + FString::FromInt(NumberOfActors) + " Actors";
+	if (DetectionCriteria == EActorDetectionCriteria::LessThan)
+		return FString::Printf(TEXT("%sDetected: 0 < count < %d"), IsInversed() ? TEXT("NOT ") : TEXT(""), NumberOfActors);
 
-	if(DetectionCriteria == EActorDetectionCriteria::GreaterThan)
-		return "Has Detected Greater Than " + FString::FromInt(NumberOfActors) + " Actors";
+	if (DetectionCriteria == EActorDetectionCriteria::GreaterThan)
+		return FString::Printf(TEXT("%sDetected > %d"), IsInversed() ? TEXT("NOT ") : TEXT(""), NumberOfActors);
 
 	else
-		return "";
+		return BTDescription::Wrap("");
 	
 }
 
@@ -68,7 +69,7 @@ void UBTDecorator_HasDetectedActor::DescribeRuntimeValues(const UBehaviorTreeCom
 		return;
 
 	int32 NumActorsDetected = SensesComponent->GetNumberOfDetectedActors();
-	FString RuntimeString = "Number of Detected Actors: " + FString::FromInt(NumActorsDetected);
+	FString RuntimeString = "Detected: " + FString::FromInt(NumActorsDetected);
 
-	Values.Add(RuntimeString);	
+	Values.Add(BTDescription::Wrap(RuntimeString));	
 }

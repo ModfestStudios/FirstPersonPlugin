@@ -37,13 +37,42 @@ void UVitalsComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-    if (CanMutateVitals())
+    if (HasAuthority())
     {
         MaxHealth = FMath::IsFinite(MaxHealth) ? FMath::Max(1.0f, MaxHealth) : 100.0f;
         MaxEnergy = FMath::IsFinite(MaxEnergy) ? FMath::Max(1.0f, MaxEnergy) : 5000.0f;
         MaxStomachCapacity = FMath::IsFinite(MaxStomachCapacity) ? FMath::Max(1.0f, MaxStomachCapacity) : 2000.0f;
         VitalsState.Health = FMath::IsFinite(InitialHealth) ? FMath::Clamp(InitialHealth, 0.01f, MaxHealth) : MaxHealth;
-        Energy = FMath::IsFinite(Energy) ? FMath::Clamp(Energy, 0.0f, FMath::Max(1.0f, MaxEnergy)) : 3500.0f;
+        
+        /*initialize energy*/
+        if (bRandomizeEnergy)
+        {
+            /*initialize & clamp*/
+            const float MinEnergy = FMath::Clamp(EnergyRange.X, 0.0f, MaxEnergy);
+            const float MaxStartingEnergy = FMath::Clamp(EnergyRange.Y, MinEnergy, MaxEnergy);
+
+            /*apply random energy*/
+            Energy = FMath::FRandRange(MinEnergy, MaxStartingEnergy);
+        }
+        else
+        {
+            Energy = FMath::Clamp(Energy, 0.0f, MaxEnergy);
+        }
+
+        // Initialize nutrient-free starting volume.
+        if (bRandomizeStomachFullness)
+        {
+            const float MinFullness = FMath::IsFinite(StomachFullnessRange.X) ? float(FMath::Clamp(StomachFullnessRange.X, 0.0, double(MaxStomachCapacity))) : 0.0f;
+            const float MaxFullness = FMath::IsFinite(StomachFullnessRange.Y) ? float(FMath::Clamp(StomachFullnessRange.Y, double(MinFullness), double(MaxStomachCapacity))) : MinFullness;
+
+            StomachFullness = FMath::FRandRange(MinFullness, MaxFullness);
+        }
+        else
+        {
+            StomachFullness = FMath::IsFinite(StomachFullness) ? FMath::Clamp(StomachFullness, 0.0f, MaxStomachCapacity) : 0.0f;
+        }
+
+        InitialStomachFullness = StomachFullness;
     }
 
 	if(!OwningCharacter)
@@ -78,7 +107,7 @@ void UVitalsComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     DOREPLIFETIME(UVitalsComponent, VitalsState);
     DOREPLIFETIME(UVitalsComponent, MaxHealth);
     DOREPLIFETIME(UVitalsComponent, Energy);
-    DOREPLIFETIME(UVitalsComponent, StomachCapacity);
+    DOREPLIFETIME(UVitalsComponent, StomachFullness);
     DOREPLIFETIME(UVitalsComponent, MaxStomachCapacity);
     DOREPLIFETIME(UVitalsComponent, Hydration);
     DOREPLIFETIME(UVitalsComponent, Fatigue);
@@ -118,7 +147,7 @@ void UVitalsComponent::SetHealth(float NewHealth)
 {
     const FCharacterVitalsState PreviousState = VitalsState;
 
-    if (!CanMutateVitals() || !FMath::IsFinite(NewHealth) || GetLifeState() != ECharacterLifeState::Alive)
+    if (!HasAuthority() || !FMath::IsFinite(NewHealth) || GetLifeState() != ECharacterLifeState::Alive)
         return;
     if (NewHealth <= 0.0f)
     {
@@ -146,7 +175,7 @@ bool UVitalsComponent::ApplyDamageContext(const FCharacterDamageContext& Context
     const FCharacterVitalsState PreviousState = VitalsState;
     AFirstPersonCharacter* Character = Cast<AFirstPersonCharacter>(GetOwner());
 
-    if (!CanMutateVitals() || !FMath::IsFinite(Context.Damage) || Context.Damage <= 0.0f || IsDead())
+    if (!HasAuthority() || !FMath::IsFinite(Context.Damage) || Context.Damage <= 0.0f || IsDead())
         return false;
     LastDamageContext = Context;
     if (!LastDamageContext.DamageType)
@@ -173,7 +202,7 @@ bool UVitalsComponent::Kill(const UDamageType* DamageType, AActor* DamageCauser,
 {
     const FCharacterVitalsState PreviousState = VitalsState;
 
-    if (!CanMutateVitals() || IsDead())
+    if (!HasAuthority() || IsDead())
         return false;
 
     LastDamageContext = FCharacterDamageContext();
@@ -197,7 +226,7 @@ bool UVitalsComponent::Incapacitate()
 {
     const FCharacterVitalsState PreviousState = VitalsState;
 
-    if (!CanMutateVitals() || !bCanBeIncapacitated || GetLifeState() != ECharacterLifeState::Alive)
+    if (!HasAuthority() || !bCanBeIncapacitated || GetLifeState() != ECharacterLifeState::Alive)
         return false;
     LastDamageContext = FCharacterDamageContext();
     VitalsState = FCharacterVitalsState();
@@ -211,7 +240,7 @@ bool UVitalsComponent::Incapacitate()
 
 bool UVitalsComponent::Revive(float RestoredHealth)
 {
-    if (!CanMutateVitals() || !IsIncapacitated() || !FMath::IsFinite(RestoredHealth) || RestoredHealth <= 0)
+    if (!HasAuthority() || !IsIncapacitated() || !FMath::IsFinite(RestoredHealth) || RestoredHealth <= 0)
         return false;
     if (AFirstPersonCharacter* Character = Cast<AFirstPersonCharacter>(GetOwner()))
         return Character->BeginRecovery(RestoredHealth);
@@ -222,7 +251,7 @@ bool UVitalsComponent::CompleteRevival(float RestoredHealth)
 {
     const FCharacterVitalsState PreviousState = VitalsState;
 
-    if (!CanMutateVitals() || !IsIncapacitated() || !FMath::IsFinite(RestoredHealth) || RestoredHealth <= 0.0f)
+    if (!HasAuthority() || !IsIncapacitated() || !FMath::IsFinite(RestoredHealth) || RestoredHealth <= 0.0f)
         return false;
     VitalsState = FCharacterVitalsState();
     VitalsState.Health = FMath::Clamp(RestoredHealth, 0.01f, MaxHealth);
@@ -230,7 +259,7 @@ bool UVitalsComponent::CompleteRevival(float RestoredHealth)
     return true;
 }
 
-bool UVitalsComponent::CanMutateVitals() const
+bool UVitalsComponent::HasAuthority() const
 {
     return GetOwner() && GetOwner()->HasAuthority();
 }
@@ -244,12 +273,12 @@ void UVitalsComponent::NotifyVitalsChanged(const FCharacterVitalsState& Previous
 {
     AFirstPersonCharacter* Character = Cast<AFirstPersonCharacter>(GetOwner());
 
-    if (CanMutateVitals() && PreviousState.LifeState != VitalsState.LifeState)
+    if (HasAuthority() && PreviousState.LifeState != VitalsState.LifeState)
         VitalsState.LifeStateRevision = PreviousState.LifeStateRevision + 1;
     if (Character)
         Character->HandleVitalsChanged(PreviousState, VitalsState);
     OnVitalsChanged.Broadcast(PreviousState, VitalsState);
-    if (CanMutateVitals())
+    if (HasAuthority())
         GetOwner()->ForceNetUpdate();
 }
 
@@ -265,7 +294,7 @@ bool UVitalsComponent::TryGetVitalValue(EVitalType Vital, bool bPercentOfMaximum
     case EVitalType::Hydration: Value = Hydration; break;
     case EVitalType::Fatigue: Value = Fatigue; break;
     case EVitalType::Energy: Value = bPercentOfMaximum ? GetEnergyReservePercent() : Energy; break;
-    case EVitalType::StomachVolume: Value = bPercentOfMaximum ? GetStomachCapacityPercent() : GetStomachCapacity(); break;
+    case EVitalType::StomachVolume: Value = bPercentOfMaximum ? GetStomachCapacityPercent() : GetStomachFullness(); break;
     case EVitalType::Temperature:
         if (bPercentOfMaximum)
             return false;
@@ -278,7 +307,7 @@ bool UVitalsComponent::TryGetVitalValue(EVitalType Vital, bool bPercentOfMaximum
 
 bool UVitalsComponent::SetNeedValue(EVitalType Vital, float Value)
 {
-    if (!CanMutateVitals() || !FMath::IsFinite(Value))
+    if (!HasAuthority() || !FMath::IsFinite(Value))
         return false;
 
     Value = FMath::Clamp(Value, 0.0f, Vital == EVitalType::Hydration && FMath::IsFinite(MaxHydration) ? FMath::Max(0.0f, MaxHydration) : 100.0f);
@@ -293,23 +322,104 @@ bool UVitalsComponent::SetNeedValue(EVitalType Vital, float Value)
     return true;
 }
 
+
+bool UVitalsComponent::SetVitalValue(ESetVitalType Vital, float Value)
+{
+    if (!HasAuthority() || !FMath::IsFinite(Value) || IsDead())
+        return false;
+
+    switch (Vital)
+    {
+    case ESetVitalType::Health:
+        if (GetLifeState() != ECharacterLifeState::Alive || !FMath::IsFinite(MaxHealth) || MaxHealth <= 0.0f)
+            return false;
+
+        SetHealth(Value);
+        return true;
+    case ESetVitalType::StomachFullness:
+    {
+        float FoodVolume = 0.0f;
+
+        if (!HasBegunPlay() || !FMath::IsFinite(MaxStomachCapacity) || MaxStomachCapacity <= 0.0f)
+            return false;
+
+        for (const FStomachContent& Content : StomachContent)
+            FoodVolume += Content.RemainingVolume;
+
+        if (!FMath::IsFinite(FoodVolume) || FoodVolume < 0.0f || FoodVolume > MaxStomachCapacity)
+            return false;
+
+        StomachFullness = FMath::Clamp(Value, FoodVolume, MaxStomachCapacity);
+        InitialStomachFullness = StomachFullness - FoodVolume;
+        break;
+    }
+    case ESetVitalType::Energy:
+        return SetEnergyReserve(Value);
+    case ESetVitalType::Hydration:
+        if (!FMath::IsFinite(MaxHydration) || MaxHydration < 0.0f)
+            return false;
+
+        Hydration = FMath::Clamp(Value, 0.0f, MaxHydration);
+        break;
+    case ESetVitalType::Stamina:
+    case ESetVitalType::ReserveStamina:
+        if (!FMath::IsFinite(MaxStamina) || MaxStamina < 0.0f || !FMath::IsFinite(ReserveStamina))
+            return false;
+
+        if (Vital == ESetVitalType::ReserveStamina)
+        {
+            ReserveStamina = FMath::Clamp(Value, 0.0f, MaxStamina);
+            Stamina = FMath::Clamp(Stamina, 0.0f, ReserveStamina);
+        }
+        else
+        {
+            Stamina = FMath::Clamp(Value, 0.0f, FMath::Clamp(ReserveStamina, 0.0f, MaxStamina));
+        }
+
+        break;
+    case ESetVitalType::Temperature:
+        Temperature = Value;
+        break;
+    case ESetVitalType::Fatigue:
+        Fatigue = FMath::Clamp(Value, 0.0f, 100.0f);
+        break;
+    default:
+        return false;
+    }
+
+    GetOwner()->ForceNetUpdate();
+    return true;
+}
+
+/*GetHunger() -  Multiplies energy deficit by stomach emptiness, then scales the result to 0-100 hunger
+* Hunger is a calculated property - determined by how much energy + stomach content is missing
+* If one is full, and the other is empty we're still satiated
+* We multiply our Energy/StomachFullness (both between 0 and 1) by each other then by 100 to determine our hunger from 0-100
+* For example: half energy (0.5) and half-full stomach (0.5) gives us 25% hunger
+* Full energy or full stomach gives 0% hunger; no energy and an empty stomach gives 100%
+*/
 float UVitalsComponent::GetHunger() const
 {
-    const float EnergyDeficit = 1.0f - FMath::Clamp(Energy / FMath::Max(MaxEnergy, 1.0f), 0.0f, 1.0f);
-    const float StomachEmptiness = 1.0f - FMath::Clamp(GetStomachCapacity() / FMath::Max(StomachFullThreshold, 1.0f), 0.0f, 1.0f);
+    const float EnergyDeficit = GetEnergyDeficitNormalized();
+    const float StomachEmptiness = 1.0f - GetStomachFullnessNormalized();
 
     return FMath::Clamp(EnergyDeficit * StomachEmptiness * 100.0f, 0.0f, 100.0f);
+}
+
+float UVitalsComponent::GetHungerNormalized() const
+{
+    return GetHunger() / 100.0f;
 }
 
 //==================== DIGESTION ====================
 void UVitalsComponent::DigestStomach(float DeltaTime)
 {
-    int32 ContentCount = 0;
+    int32 ContentCount = InitialStomachFullness > 0.0f ? 1 : 0;
     float RemainingStomachVolume = 0.0f;
     float AbsorbedCalories = 0.0f;
     float AbsorbedWater = 0.0f;
 
-    if (!CanMutateVitals() || IsDead() || DeltaTime <= 0.0f)
+    if (!HasAuthority() || IsDead() || !FMath::IsFinite(DeltaTime) || DeltaTime <= 0.0f)
         return;
 
     const float DigestionRate = GetDigestionRate();
@@ -322,6 +432,10 @@ void UVitalsComponent::DigestStomach(float DeltaTime)
     }
 
     const float VolumePerEntry = ContentCount > 0 ? FMath::Max(0.0f, DigestionRate) * DeltaTime / ContentCount : 0.0f;
+
+    // Starting volume shares the same rate as one normal food entry.
+    InitialStomachFullness = FMath::Max(0.0f, InitialStomachFullness - VolumePerEntry);
+    RemainingStomachVolume = InitialStomachFullness;
 
     for (FStomachContent& Content : StomachContent)
     {
@@ -349,7 +463,7 @@ void UVitalsComponent::DigestStomach(float DeltaTime)
     StomachContent.RemoveAll(IsDigested);
 
     /*update our calculated volume */
-    StomachCapacity = FMath::Clamp(RemainingStomachVolume, 0.0f, MaxStomachCapacity);
+    StomachFullness = FMath::Clamp(RemainingStomachVolume, 0.0f, MaxStomachCapacity);
     /*increase energy*/
     Energy = FMath::Clamp(Energy + AbsorbedCalories, 0.0f, FMath::Max(0.0f, MaxEnergy));
     /*increase hydration*/
@@ -362,9 +476,32 @@ float UVitalsComponent::GetDigestionRate()
     return DigestionBaseRate;
 }
 
-float UVitalsComponent::GetStomachCapacity() const
+
+bool UVitalsComponent::AddStomachContent(const FStomachContent& Content)
 {
-    return FMath::Max(0.0f, StomachCapacity);
+    if (!HasAuthority() || !HasBegunPlay() || IsDead())
+        return false;
+
+    if (!FMath::IsFinite(Content.RemainingVolume) || Content.RemainingVolume <= 0.0f || !FMath::IsFinite(Content.RemainingCalories) || Content.RemainingCalories < 0.0f || !FMath::IsFinite(Content.RemainingWater) || Content.RemainingWater < 0.0f || !FMath::IsFinite(Content.DigestionRateMultiplier) || Content.DigestionRateMultiplier < 0.0f)
+        return false;
+
+    if (!FMath::IsFinite(StomachFullness) || !FMath::IsFinite(MaxStomachCapacity) || Content.RemainingVolume > FMath::Max(0.0f, MaxStomachCapacity - StomachFullness))
+        return false;
+
+    StomachContent.Add(Content);
+    StomachFullness += Content.RemainingVolume;
+    GetOwner()->ForceNetUpdate();
+    return true;
+}
+
+float UVitalsComponent::GetStomachFullness() const
+{
+    return FMath::Max(0.0f, StomachFullness);
+}
+
+float UVitalsComponent::GetStomachFullnessNormalized() const
+{
+    return FMath::Clamp(GetStomachFullness() / FMath::Max(StomachFullThreshold, 1.0f), 0.0f, 1.0f);
 }
 
 float UVitalsComponent::GetStomachCapacityNormalized() const
@@ -372,7 +509,7 @@ float UVitalsComponent::GetStomachCapacityNormalized() const
     if (StomachFullThreshold <= 0.0f)
         return 0.0f;
 
-    return FMath::Clamp(StomachCapacity / StomachFullThreshold, 0.0f, 1.0f);
+    return FMath::Clamp(StomachFullness / StomachFullThreshold, 0.0f, 1.0f);
 }
 
 float UVitalsComponent::GetStomachCapacityPercent() const
@@ -380,7 +517,7 @@ float UVitalsComponent::GetStomachCapacityPercent() const
     if (MaxStomachCapacity <= 0.0f)
         return 0.0f;
 
-    return FMath::Clamp(StomachCapacity / MaxStomachCapacity, 0.0f, 1.0f) * 100.0f;
+    return FMath::Clamp(StomachFullness / MaxStomachCapacity, 0.0f, 1.0f) * 100.0f;
 }
 
 //=======================
@@ -395,7 +532,7 @@ void UVitalsComponent::CalculateEnergy(float DeltaTime)
     float TemperatureLoss = 0.0f;
     double LossRate = 0.0;
 
-    if (!CanMutateVitals() || IsDead() || !FMath::IsFinite(DeltaTime) || DeltaTime <= 0)
+    if (!HasAuthority() || IsDead() || !FMath::IsFinite(DeltaTime) || DeltaTime <= 0)
         return;
 
     /*adjust base loss rate if we're moving and based on how intense we're moving*/
@@ -464,12 +601,17 @@ float UVitalsComponent::GetEnergyReservePercent() const
 
 bool UVitalsComponent::SetEnergyReserve(float Value)
 {
-    if (!CanMutateVitals() || !FMath::IsFinite(Value) || !FMath::IsFinite(MaxEnergy))
+    if (!HasAuthority() || !FMath::IsFinite(Value) || !FMath::IsFinite(MaxEnergy))
         return false;
 
     Energy = FMath::Clamp(Value, 0.0f, FMath::Max(0.0f, MaxEnergy));
     GetOwner()->ForceNetUpdate();
     return true;
+}
+
+float UVitalsComponent::GetEnergyDeficitNormalized() const
+{
+    return 1.0f - FMath::Clamp(Energy / FMath::Max(MaxEnergy, 1.0f), 0.0f, 1.0f);
 }
 
 float UVitalsComponent::GetEnergyNormalized() const
@@ -497,7 +639,7 @@ void UVitalsComponent::CalculateHydration(float DeltaTime)
     float TemperatureLoss = 0.0f;
     double LossRate = 0.0;
 
-    if (!CanMutateVitals() || IsDead() || !FMath::IsFinite(DeltaTime) || DeltaTime <= 0)
+    if (!HasAuthority() || IsDead() || !FMath::IsFinite(DeltaTime) || DeltaTime <= 0)
         return;
 
     /*adjust base loss rate if we're moving and based on how intense we're moving*/

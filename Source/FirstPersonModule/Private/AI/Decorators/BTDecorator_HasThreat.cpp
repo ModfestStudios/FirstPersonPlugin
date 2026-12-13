@@ -1,4 +1,5 @@
 #include "AI/Decorators/BTDecorator_HasThreat.h"
+#include "AI/BehaviorTreeDescription.h"
 #include "AI/FirstPersonAIController.h"
 #include "Components/BehaviorComponent.h"
 #include "BehaviorTree/BehaviorTreeComponent.h"
@@ -53,19 +54,19 @@ FString UBTDecorator_HasThreat::GetStaticDescription() const
     switch (Check)
     {
     case EThreatCheck::AnyThreat:
-        Description = TEXT("At least one matching threat");
+        Description = TEXT("Any matching threat");
         break;
     case EThreatCheck::IndividualThreatScore:
-        Description = TEXT("Any matching threat score ") + ScoreCondition.Describe();
+        Description = TEXT("Any threat score\n") + ScoreCondition.Describe();
         break;
     case EThreatCheck::CombinedThreatScore:
-        Description = TEXT("Sum of matching threat scores ") + ScoreCondition.Describe();
+        Description = TEXT("Combined score\n") + ScoreCondition.Describe();
         break;
     case EThreatCheck::ThreatCount:
     {
         const TCHAR* Operator = CountComparison == EAIComparison::Greater ? TEXT(">") : CountComparison == EAIComparison::GreaterOrEqual ? TEXT(">=") : CountComparison == EAIComparison::Less ? TEXT("<") : TEXT("<=");
 
-        Description = CountComparison == EAIComparison::BetweenInclusive ? FString::Printf(TEXT("Matching threat count between %d and %d (inclusive)"), CountThreshold, UpperCountThreshold) : FString::Printf(TEXT("Matching threat count %s %d"), Operator, CountThreshold);
+        Description = CountComparison == EAIComparison::BetweenInclusive ? FString::Printf(TEXT("Count: %d - %d inclusive"), CountThreshold, UpperCountThreshold) : FString::Printf(TEXT("Count %s %d"), Operator, CountThreshold);
         break;
     }
     default:
@@ -73,7 +74,7 @@ FString UBTDecorator_HasThreat::GetStaticDescription() const
         break;
     }
 
-    return FString::Printf(TEXT("%s%s\n%s"), Prefix, *Description, *ThreatFilter.Describe());
+    return BTDescription::Wrap(FString::Printf(TEXT("%s%s\n%s"), Prefix, *Description, *ThreatFilter.Describe()));
 }
 
 void UBTDecorator_HasThreat::DescribeRuntimeValues(const UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTDescriptionVerbosity::Type Verbosity, TArray<FString>& Values) const
@@ -84,7 +85,7 @@ void UBTDecorator_HasThreat::DescribeRuntimeValues(const UBehaviorTreeComponent&
 
     if (!ReadThreats(OwnerComp, KnownCount, Scores))
     {
-        Values.Add(TEXT("Threat query unavailable"));
+        Values.Add(BTDescription::Wrap(TEXT("Threat query unavailable")));
         return;
     }
 
@@ -92,11 +93,11 @@ void UBTDecorator_HasThreat::DescribeRuntimeValues(const UBehaviorTreeComponent&
     if (Check == EThreatCheck::IndividualThreatScore)
     {
         /*display how many threats are known*/
-        Values.Add(FString::Printf(TEXT("Known: %d; After filter: %d"), KnownCount, Scores.Num()));
+        Values.Add(BTDescription::Wrap(FString::Printf(TEXT("Known: %d\nMatching: %d"), KnownCount, Scores.Num())));
 
         if (Scores.IsEmpty())
         {
-            Values.Add(TEXT("Closest Score: None (no matching threats)"));
+            Values.Add(BTDescription::Wrap(TEXT("Closest Score: None")));
             return;
         }
 
@@ -128,7 +129,7 @@ void UBTDecorator_HasThreat::DescribeRuntimeValues(const UBehaviorTreeComponent&
         {
             if (ScoreCondition.Threshold > ScoreCondition.UpperThreshold)
             {
-                Values.Add(TEXT("Closest Score: None (invalid range)"));
+                Values.Add(BTDescription::Wrap(TEXT("Invalid score range")));
                 return;
             }
 
@@ -150,12 +151,12 @@ void UBTDecorator_HasThreat::DescribeRuntimeValues(const UBehaviorTreeComponent&
         }
         /*if we have no score - then we just ignore*/
         default:
-            Values.Add(TEXT("Closest Score: None (invalid comparison)"));
+            Values.Add(BTDescription::Wrap(TEXT("Invalid comparison")));
             return;
         }
 
 
-        Values.Add(FString::Printf(TEXT("Closest Score: %.2f (%s)"), ClosestScore, ScoreCondition.Matches(ClosestScore) ? TEXT("matches condition") : TEXT("does not match condition")));
+        Values.Add(BTDescription::Wrap(FString::Printf(TEXT("Closest Score: %.2f\n%s"), ClosestScore, ScoreCondition.Matches(ClosestScore) ? TEXT("Match") : TEXT("No match"))));
         return;
     }
 
@@ -164,7 +165,7 @@ void UBTDecorator_HasThreat::DescribeRuntimeValues(const UBehaviorTreeComponent&
         TotalScore += Score;
     }
 
-    Values.Add(FString::Printf(TEXT("Known: %d; After filter: %d; Combined score: %.2f"), KnownCount, Scores.Num(), TotalScore));
+    Values.Add(BTDescription::Wrap(FString::Printf(TEXT("Known: %d\nMatching: %d\nCombined score: %.2f"), KnownCount, Scores.Num(), TotalScore)));
 }
 
 bool UBTDecorator_HasThreat::ReadThreats(const UBehaviorTreeComponent& OwnerComp, int32& KnownCount, TArray<float>& Scores) const

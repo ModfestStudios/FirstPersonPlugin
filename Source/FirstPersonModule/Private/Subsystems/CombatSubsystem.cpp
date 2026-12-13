@@ -195,12 +195,37 @@ void UCombatSubsystem::ProcessAttacks(float DeltaTime)
 
 void UCombatSubsystem::ProcessAttackHits(FActiveAttack& Attack, const TArray<FHitResult>& Hits, const FVector& Direction, TArray<TFunction<void()>>& PendingDamage)
 {
-	const float Damage = FMath::Max(Attack.AttackAsset->DamageAmount, 0.0f);
+	float MinDamage = 0.0f;
+	float MaxDamage = 0.0f;
+	int64 MinRandomDamage = 0;
+	int64 MaxRandomDamage = 0;
 	const APawn* Pawn = Cast<APawn>(Attack.Attacker);
 	const TWeakObjectPtr<AActor> Causer = Attack.Attacker;
 	const TWeakObjectPtr<AController> Instigator = Pawn ? Pawn->GetController() : Attack.Attacker->GetInstigatorController();
 
-	if (!FMath::IsFinite(Damage) || Damage <= 0.0f)
+	if (Attack.AttackAsset->bRandomizeDamage)
+	{
+		const FVector2D& Range = Attack.AttackAsset->DamageRange;
+
+		if (!FMath::IsFinite(Range.X) || !FMath::IsFinite(Range.Y))
+			return;
+
+		// Bound conversion and use int64 rolls so the inclusive integer range cannot overflow.
+		MinRandomDamage = FMath::RoundToInt64(FMath::Clamp(Range.X, 0.0, double(MAX_int32)));
+		MaxRandomDamage = FMath::Max(MinRandomDamage, FMath::RoundToInt64(FMath::Clamp(Range.Y, 0.0, double(MAX_int32))));
+		MinDamage = float(MinRandomDamage);
+		MaxDamage = float(MaxRandomDamage);
+	}
+	else
+	{
+		if (!FMath::IsFinite(Attack.AttackAsset->Damage))
+			return;
+
+		MinDamage = FMath::Max(0.0f, Attack.AttackAsset->Damage);
+		MaxDamage = MinDamage;
+	}
+
+	if (MaxDamage <= 0.0f)
 		return;
 
 	for (const FHitResult& Hit : Hits)
@@ -210,14 +235,21 @@ void UCombatSubsystem::ProcessAttackHits(FActiveAttack& Attack, const TArray<FHi
 		if (!IsValid(Actor) || Actor == Attack.Attacker || !Actor->CanBeDamaged() || Attack.ActorsHit.Contains(Actor))
 			continue;
 
+		const float Damage = Attack.AttackAsset->bRandomizeDamage ? float(FMath::RandRange(MinRandomDamage, MaxRandomDamage)) : MinDamage;
 		const TWeakObjectPtr<AActor> Victim = Actor;
+
+		// Consume the hit even when the roll is zero, so later overlaps cannot reroll it.
+		Attack.ActorsHit.Add(Actor);
+
+		if (Damage <= 0.0f)
+			continue;
+
 		const auto DispatchDamage = [Victim, Causer, Instigator, Damage, Direction, Hit]()
 		{
 			if (Victim.IsValid() && Causer.IsValid() && Causer->HasAuthority())
 				UGameplayStatics::ApplyPointDamage(Victim.Get(), Damage, Direction, Hit, Instigator.Get(), Causer.Get(), nullptr);
 		};
 
-		Attack.ActorsHit.Add(Actor);
 		PendingDamage.Add(DispatchDamage);
 	}
 }
